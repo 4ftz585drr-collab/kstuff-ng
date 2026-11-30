@@ -17,3 +17,7 @@ void uelf_sha256_init(struct uelf_sha256_context* ctx);
 int uelf_sha256_update(struct uelf_sha256_context* ctx, const void* data, size_t len);
 int uelf_sha256_final(struct uelf_sha256_context* ctx, uint8_t out[UELF_SHA256_DIGEST_SIZE]);
 int uelf_sha256_out(const struct uelf_sha256_context* ctx, uint8_t out[UELF_SHA256_DIGEST_SIZE]);
+/* outer_seed must contain exactly one processed SHA-256 key-pad block. */
+int uelf_sha256_hmac_outer(const struct uelf_sha256_context* outer_seed,
+                          const uint8_t inner_hash[UELF_SHA256_DIGEST_SIZE],
+                          uint8_t out[UELF_SHA256_DIGEST_SIZE]);

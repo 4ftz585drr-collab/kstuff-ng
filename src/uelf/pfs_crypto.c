@@ -55,24 +55,7 @@ static int hmac_sha256_finalize(const struct uelf_sha256_context* outer_seed,
     uint8_t inner_hash[HMAC_SHA256_DIGEST_SIZE];
     if(uelf_sha256_final(inner_ctx, inner_hash))
         return -1;
-    *inner_ctx = *outer_seed;
-    if(uelf_sha256_update(inner_ctx, inner_hash, sizeof(inner_hash)))
-        return -1;
-    return uelf_sha256_final(inner_ctx, out);
-}
-
-static int hmac_sha256_once(uint8_t out[HMAC_SHA256_DIGEST_SIZE], const uint8_t key[32],
-                            const void* part1, size_t part1_len, const void* part2, size_t part2_len)
-{
-    struct uelf_sha256_context inner_ctx, outer_ctx, ctx;
-    if(hmac_sha256_seed(&inner_ctx, &outer_ctx, key))
-        return -1;
-    ctx = inner_ctx;
-    if(part1_len && uelf_sha256_update(&ctx, part1, part1_len))
-        return -1;
-    if(part2_len && uelf_sha256_update(&ctx, part2, part2_len))
-        return -1;
-    return hmac_sha256_finalize(&outer_ctx, &ctx, out);
+    return uelf_sha256_hmac_outer(outer_seed, inner_hash, out);
 }
 
 static int hmac_sha256_cache_entry_matches(const struct hmac_sha256_cache_entry* entry, int key_id,
@@ -134,9 +117,15 @@ static int get_hmac_sha256_cache_entry(struct crypto_request_cache* cache, int k
     return 0;
 }
 
-static int pfs_gen_key(uint32_t idx, const uint8_t* seed, const uint8_t* ekpfs, uint8_t* out)
+static int pfs_gen_key(uint32_t idx, const uint8_t* seed,
+                       const struct uelf_sha256_context* inner_seed,
+                       const struct uelf_sha256_context* outer_seed, uint8_t* out)
 {
-    return hmac_sha256_once(out, ekpfs, &idx, sizeof(idx), seed, 16);
+    struct uelf_sha256_context ctx = *inner_seed;
+    if(uelf_sha256_update(&ctx, &idx, sizeof(idx))
+    || uelf_sha256_update(&ctx, seed, 16))
+        return -1;
+    return hmac_sha256_finalize(outer_seed, &ctx, out);
 }
 
 int pfs_derive_fake_keys(const uint8_t* p_eekpfs, const uint8_t* crypt_seed, uint8_t* ek, uint8_t* sk)
@@ -160,9 +149,12 @@ int pfs_derive_fake_keys(const uint8_t* p_eekpfs, const uint8_t* crypt_seed, uin
     if(idx != 255 - 32)
         goto exit;
     uint8_t* ekpfs = eekpfs+idx+1;
-    if(pfs_gen_key(1, crypt_seed, ekpfs, ek))
+    struct uelf_sha256_context inner_seed, outer_seed;
+    if(hmac_sha256_seed(&inner_seed, &outer_seed, ekpfs))
         goto exit;
-    if(pfs_gen_key(2, crypt_seed, ekpfs, sk))
+    if(pfs_gen_key(1, crypt_seed, &inner_seed, &outer_seed, ek))
+        goto exit;
+    if(pfs_gen_key(2, crypt_seed, &inner_seed, &outer_seed, sk))
         goto exit;
     ans = 1;
 exit:

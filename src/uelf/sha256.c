@@ -1,7 +1,10 @@
 #include "sha256.h"
+#include <string.h>
 
 int isal_sha256_ctx_submit_single(ISAL_SHA256_HASH_CTX* ctx, const void* buffer, uint32_t len,
                                   ISAL_HASH_CTX_FLAG flags);
+void ps5_sha256_compress_one(ISAL_SHA256_WORD_T digest[ISAL_SHA256_DIGEST_NWORDS],
+                             const uint8_t block[ISAL_SHA256_BLOCK_SIZE]);
 
 static void sha256_words_to_bytes(uint8_t out[UELF_SHA256_DIGEST_SIZE],
                                   const uint32_t digest[ISAL_SHA256_DIGEST_NWORDS])
@@ -58,4 +61,26 @@ int uelf_sha256_out(const struct uelf_sha256_context* ctx, uint8_t out[UELF_SHA2
 {
     struct uelf_sha256_context tmp = *ctx;
     return uelf_sha256_final(&tmp, out);
+}
+
+int uelf_sha256_hmac_outer(const struct uelf_sha256_context* outer_seed,
+                          const uint8_t inner_hash[UELF_SHA256_DIGEST_SIZE],
+                          uint8_t out[UELF_SHA256_DIGEST_SIZE])
+{
+    if(outer_seed->next_flags != ISAL_HASH_UPDATE
+    || outer_seed->ctx.total_length != ISAL_SHA256_BLOCK_SIZE
+    || outer_seed->ctx.partial_block_buffer_length != 0)
+        return -1;
+
+    uint32_t digest[ISAL_SHA256_DIGEST_NWORDS];
+    uint8_t block[ISAL_SHA256_BLOCK_SIZE] = {0};
+    memcpy(digest, outer_seed->ctx.job.result_digest, sizeof(digest));
+    memcpy(block, inner_hash, UELF_SHA256_DIGEST_SIZE);
+    block[UELF_SHA256_DIGEST_SIZE] = 0x80;
+    /* Outer HMAC hashes the 64-byte key pad followed by the 32-byte inner hash. */
+    block[62] = 0x03;
+    block[63] = 0x00;
+    ps5_sha256_compress_one(digest, block);
+    sha256_words_to_bytes(out, digest);
+    return 0;
 }

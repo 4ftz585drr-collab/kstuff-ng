@@ -53,6 +53,13 @@ sha256_hash_blocks_zen2(ISAL_SHA256_WORD_T *digest, const void *buffer, uint32_t
                 digest[i] = args.digest[i][0];
 }
 
+void
+ps5_sha256_compress_one(ISAL_SHA256_WORD_T digest[ISAL_SHA256_DIGEST_NWORDS],
+                        const uint8_t block[ISAL_SHA256_BLOCK_SIZE])
+{
+        sha256_hash_blocks_zen2(digest, block, 1);
+}
+
 static void
 sha256_ctx_init(ISAL_SHA256_HASH_CTX *ctx)
 {
