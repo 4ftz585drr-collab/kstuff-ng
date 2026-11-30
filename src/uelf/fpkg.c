@@ -957,6 +957,17 @@ enum crypto_message_kind
 enum {
     CRYPTO_MESSAGE_DATA_QWORDS = 21,
     CRYPTO_MESSAGE_NEXT_OFFSET = 320,
+    CRYPTO_MESSAGE_PAGE_SIZE = 4096,
+    CRYPTO_MESSAGE_SNAPSHOT_SPAN = CRYPTO_MESSAGE_NEXT_OFFSET + sizeof(uint64_t),
+};
+
+/* Reused only while walking one linked crypto request. */
+struct crypto_message_mapping
+{
+    uint64_t page;
+    uint64_t phys_page;
+    uint64_t cr3;
+    int valid;
 };
 
 struct crypto_message_info
@@ -984,14 +995,47 @@ static int crypto_request_emulated(uint64_t* regs, uint64_t msg, uint32_t status
 
 static int read_crypto_message(uint64_t msg,
                                uint64_t msg_data[CRYPTO_MESSAGE_DATA_QWORDS],
-                               uint64_t* next_msg)
+                               uint64_t* next_msg,
+                               struct crypto_message_mapping* mapping)
 {
     METRIC_INC(crypto_message_snapshot_reads);
     METRIC_TIME_START(start_cycles);
-    int error = copy_from_kernel(msg_data, msg,
-                                 sizeof(uint64_t) * CRYPTO_MESSAGE_DATA_QWORDS);
+    uint64_t page = msg & ~(uint64_t)(CRYPTO_MESSAGE_PAGE_SIZE - 1);
+    size_t offset = msg - page;
+    int error;
+
+    /* Both fields fit in this 4 KiB subpage, even for a huge-page mapping. */
+    if(offset <= CRYPTO_MESSAGE_PAGE_SIZE - CRYPTO_MESSAGE_SNAPSHOT_SPAN)
+    {
+        if(!mapping->valid || mapping->page != page || mapping->cr3 != cr3_phys)
+        {
+            uint64_t phys, phys_end;
+            mapping->valid = 0;
+            if(virt2phys(msg, &phys, &phys_end)
+               && phys_end >= phys
+               && phys_end - phys >= CRYPTO_MESSAGE_SNAPSHOT_SPAN)
+            {
+                mapping->page = page;
+                mapping->phys_page = phys - offset;
+                mapping->cr3 = cr3_phys;
+                mapping->valid = 1;
+            }
+        }
+        if(mapping->valid && mapping->page == page && mapping->cr3 == cr3_phys)
+        {
+            const char* source = DMEM + mapping->phys_page + offset;
+            memcpy(msg_data, source, sizeof(uint64_t) * CRYPTO_MESSAGE_DATA_QWORDS);
+            memcpy(next_msg, source + CRYPTO_MESSAGE_NEXT_OFFSET, sizeof(*next_msg));
+            error = 0;
+            goto done;
+        }
+    }
+
+    error = copy_from_kernel(msg_data, msg,
+                             sizeof(uint64_t) * CRYPTO_MESSAGE_DATA_QWORDS);
     if(!error)
         error = copy_u64_from_kernel(next_msg, msg + CRYPTO_MESSAGE_NEXT_OFFSET);
+done:
     if(error)
         METRIC_INC(crypto_message_snapshot_failures);
     METRIC_TIME(crypto_message_snapshot_cycles_total,
@@ -1133,6 +1177,7 @@ static int handle_crypto_request(uint64_t* regs)
     int total_status = 0;
     int handled = 0;
     int fpu_entered = 0;
+    struct crypto_message_mapping mapping = {0};
     METRIC_INC(crypto_requests_total);
 
     /*
@@ -1147,7 +1192,7 @@ static int handle_crypto_request(uint64_t* regs)
     {
         uint64_t msg_data[CRYPTO_MESSAGE_DATA_QWORDS];
         uint64_t next_msg;
-        if(read_crypto_message(msg, msg_data, &next_msg))
+        if(read_crypto_message(msg, msg_data, &next_msg, &mapping))
         {
             total_status = -1;
             break;
