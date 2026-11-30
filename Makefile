@@ -179,23 +179,24 @@ modules:
 BEARSSL_LIB := $(BEARSSL)/build/libbearssl.a
 BEARSSL_CC  := $(HOSTCC) -nostdlib -nostdinc -isystem $(BSD_HDRS) -O3 -march=znver2 -g \
                 -ffreestanding -ffunction-sections -fdata-sections -fvisibility=hidden \
-                -include $(abspath $(MODULE)/overrides.h)
+                -include "$(abspath $(MODULE)/overrides.h)"
 
 $(BEARSSL_LIB): | modules
 	@test -f $(BEARSSL)/src/ssl/ssl_engine.c || \
 	  { echo "module/BearSSL is not populated; run: make modules"; exit 1; }
 	@mkdir -p $(BEARSSL)/build/obj
-	@set -e; n=0; \
-	for f in $$(find $(BEARSSL)/src -name '*.c' | sort); do \
-	  o=$(BEARSSL)/build/obj/$${f#$(BEARSSL)/src/}; o=$${o%.c}.o; \
-	  mkdir -p $$(dirname $$o); \
-	  if [ ! -f $$o ] || [ $$f -nt $$o ]; then \
-	    $(BEARSSL_CC) -W -Wall -Os -fPIC -I$(BEARSSL)/src -I$(BEARSSL)/inc -c -o $$o $$f; \
-	    n=$$((n+1)); \
-	  fi; \
-	done; \
-	echo "  bearssl: compiled $$n object(s), $$(( $$(find $(BEARSSL)/build/obj -name '*.o' | wc -l) )) total"
-	@$(HOSTAR) crs $@ $$(find $(BEARSSL)/build/obj -name '*.o' | sort)
+	@find "$(BEARSSL)/src" -type f -name '*.c' -exec sh -ec '\
+	  for f do \
+	    o="$(BEARSSL)/build/obj/$${f#$(BEARSSL)/src/}"; o="$${o%.c}.o"; \
+	    mkdir -p "$$(dirname "$$o")"; \
+	    if [ ! -f "$$o" ] || [ "$$f" -nt "$$o" ]; then \
+	      $(BEARSSL_CC) -W -Wall -Os -fPIC -I"$(BEARSSL)/src" -I"$(BEARSSL)/inc" -c -o "$$o" "$$f" || { \
+	        printf "bearssl: failed to compile %s\n" "$$f"; exit 1; \
+	      }; \
+	    fi; \
+	  done' sh {} +
+	@echo "  bearssl: $$(find "$(BEARSSL)/build/obj" -name '*.o' | wc -l) objects total"
+	@find "$(BEARSSL)/build/obj" -type f -name '*.o' -exec $(HOSTAR) crs "$@" {} +
 
 ISAL_OBJDIR := $(ISA_L)/bin/ps5-zen2-minimal
 ISAL_LIB    := $(ISA_L)/bin/isa-l_crypto.a
