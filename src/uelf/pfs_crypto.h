@@ -17,7 +17,6 @@ struct xts_key_cache_entry
     uint8_t data_key_enc[PFS_AES128_EXPKEY_SIZE] __attribute__((aligned(16)));
     uint8_t data_key_dec[PFS_AES128_EXPKEY_SIZE] __attribute__((aligned(16)));
     uint8_t tweak_key_enc[PFS_AES128_EXPKEY_SIZE] __attribute__((aligned(16)));
-    uint8_t tweak_key_dec[PFS_AES128_EXPKEY_SIZE] __attribute__((aligned(16)));
     uint8_t valid;
 };
 

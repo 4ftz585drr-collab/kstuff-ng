@@ -11,6 +11,8 @@
 #include <isa-l_crypto/aes_keyexp.h>
 #include <isa-l_crypto/aes_xts.h>
 
+int ps5_aes_keyexp_128_enc(const uint8_t *key, uint8_t *exp_key_enc);
+
 enum {
     HMAC_SHA256_BLOCK_SIZE = 64,
     HMAC_SHA256_DIGEST_SIZE = 32,
@@ -261,7 +263,7 @@ static int get_xts_key_cache_entry(struct crypto_request_cache* cache, int key_i
     // Preserve the old libtomcrypt key split: key[16..31] encrypts data, key[0..15] encrypts tweaks.
     if(isal_aes_keyexp_128(key + 16, temp.data_key_enc, temp.data_key_dec))
         return -1;
-    if(isal_aes_keyexp_128(key, temp.tweak_key_enc, temp.tweak_key_dec))
+    if(ps5_aes_keyexp_128_enc(key, temp.tweak_key_enc))
         return -1;
     entry->valid = 0;
     memcpy(entry, &temp, sizeof(temp));
@@ -270,12 +272,41 @@ static int get_xts_key_cache_entry(struct crypto_request_cache* cache, int key_i
     return 0;
 }
 
+/* Keep the 4 KiB staging buffer off the stock in-place read path's stack. */
+static __attribute__((noinline)) int xts_sector_fallback(const struct xts_key_cache_entry* keys,
+                                                         uint64_t dst, uint64_t src,
+                                                         uint64_t dst_phys, uint64_t src_phys,
+                                                         int dst_direct, int src_direct,
+                                                         uint64_t start, int is_encrypt)
+{
+    enum { SECTOR_SIZE = 4096 };
+    uint8_t sector[SECTOR_SIZE];
+    uint64_t tweak[2] = {start, 0};
+    const uint8_t* input = sector;
+    uint8_t* output = sector;
+
+    if(src_direct)
+        input = DMEM + src_phys;
+    else if(copy_from_kernel(sector, src, SECTOR_SIZE))
+        return -1;
+    if(dst_direct)
+        output = DMEM + dst_phys;
+
+    int err = is_encrypt
+        ? isal_aes_xts_enc_128_expanded_key(keys->tweak_key_enc, keys->data_key_enc, (void*)tweak,
+                                            SECTOR_SIZE, input, output)
+        : isal_aes_xts_dec_128_expanded_key(keys->tweak_key_enc, keys->data_key_dec, (void*)tweak,
+                                            SECTOR_SIZE, input, output);
+    if(err || (!dst_direct && copy_to_kernel(dst, sector, SECTOR_SIZE)))
+        return -1;
+    return 0;
+}
+
 int pfs_xts_virtual_fpu_held(struct crypto_request_cache* cache, uint64_t dst, uint64_t src, int key_id,
                              const uint8_t* key, uint64_t start, uint32_t count, int is_encrypt)
 {
     METRIC_TIME_START(start_cycles);
     enum { SECTOR_SIZE = 4096 };
-    uint8_t sector[SECTOR_SIZE];
     const struct xts_key_cache_entry* xts_keys;
     METRIC_INC(xts_requests);
     METRIC_ADD(xts_sectors, count);
@@ -286,10 +317,25 @@ int pfs_xts_virtual_fpu_held(struct crypto_request_cache* cache, uint64_t dst, u
     }
     while(count)
     {
-        uint64_t src_phys, src_end, dst_phys, dst_end;
-        if(virt2phys(src, &src_phys, &src_end)
-        && virt2phys(dst, &dst_phys, &dst_end)
-        && src_end - src_phys >= SECTOR_SIZE && dst_end - dst_phys >= SECTOR_SIZE)
+        uint64_t src_phys = 0, src_end = 0, dst_phys = 0, dst_end = 0;
+        int src_direct = virt2phys(src, &src_phys, &src_end)
+            && src_end - src_phys >= SECTOR_SIZE;
+        int dst_direct;
+        if(src == dst)
+        {
+            dst_direct = src_direct;
+            if(src_direct)
+            {
+                dst_phys = src_phys;
+                dst_end = src_end;
+            }
+        }
+        else
+        {
+            dst_direct = virt2phys(dst, &dst_phys, &dst_end)
+                && dst_end - dst_phys >= SECTOR_SIZE;
+        }
+        if(src_direct && dst_direct)
         {
             uint64_t src_span = (src_end - src_phys) >> 12;
             uint64_t dst_span = (dst_end - dst_phys) >> 12;
@@ -323,29 +369,9 @@ int pfs_xts_virtual_fpu_held(struct crypto_request_cache* cache, uint64_t dst, u
             continue;
         }
 
-        uint64_t tweak[2] = {start, 0};
         METRIC_INC(xts_full_fallback_sectors);
-        if(copy_from_kernel(sector, src, SECTOR_SIZE))
-        {
-            METRIC_TIME(xts_cycles_total, xts_cycles_max, start_cycles);
-            return -1;
-        }
-        if(is_encrypt) {
-            if(isal_aes_xts_enc_128_expanded_key(xts_keys->tweak_key_enc, xts_keys->data_key_enc, (void*)tweak,
-                                                 SECTOR_SIZE, sector, sector))
-            {
-                METRIC_TIME(xts_cycles_total, xts_cycles_max, start_cycles);
-                return -1;
-            }
-        } else {
-            if(isal_aes_xts_dec_128_expanded_key(xts_keys->tweak_key_enc, xts_keys->data_key_dec, (void*)tweak,
-                                                 SECTOR_SIZE, sector, sector))
-            {
-                METRIC_TIME(xts_cycles_total, xts_cycles_max, start_cycles);
-                return -1;
-            }
-        }
-        if(copy_to_kernel(dst, sector, SECTOR_SIZE))
+        if(xts_sector_fallback(xts_keys, dst, src, dst_phys, src_phys,
+                               dst_direct, src_direct, start, is_encrypt))
         {
             METRIC_TIME(xts_cycles_total, xts_cycles_max, start_cycles);
             return -1;

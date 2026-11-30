@@ -9,6 +9,7 @@
 #include <isa-l_crypto/sha256_mb.h>
 
 void _aes_keyexp_128_avx(const uint8_t *key, uint8_t *exp_key_enc, uint8_t *exp_key_dec);
+void _aes_keyexp_128_enc_avx(const uint8_t *key, uint8_t *exp_key_enc);
 void _aes_cbc_dec_128_avx(void *in, uint8_t *iv, uint8_t *keys, void *out, uint64_t len_bytes);
 void _XTS_AES_128_enc_expanded_key_avx(uint8_t *k2, uint8_t *k1, uint8_t *initial_tweak,
                                        uint64_t len_bytes, const uint8_t *in, uint8_t *out);
@@ -144,6 +145,18 @@ isal_aes_keyexp_128(const uint8_t *key, uint8_t *exp_key_enc, uint8_t *exp_key_d
 
         _aes_keyexp_128_avx(key, exp_key_enc, exp_key_dec);
 
+        return 0;
+}
+
+int
+ps5_aes_keyexp_128_enc(const uint8_t *key, uint8_t *exp_key_enc)
+{
+        if (key == NULL)
+                return ISAL_CRYPTO_ERR_NULL_KEY;
+        if (exp_key_enc == NULL)
+                return ISAL_CRYPTO_ERR_NULL_EXP_KEY;
+
+        _aes_keyexp_128_enc_avx(key, exp_key_enc);
         return 0;
 }
 
