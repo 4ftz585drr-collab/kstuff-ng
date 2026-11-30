@@ -3,4 +3,8 @@ build/*
 *.o
 *.bin
 *.d
+/.build-config
+/src/kelf
+/src/structs.inc
+/src/uelf/uelf
 

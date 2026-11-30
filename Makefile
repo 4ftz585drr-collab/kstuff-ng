@@ -61,8 +61,7 @@ FPKG_A53_OBJCOPY := $(PS5_PAYLOAD_SDK)/bin/llvm-objcopy
 UELF_OPT   ?= -O3
 UELF_ARCH  ?= -march=znver2 -mtune=znver2
 
-LDLIBS := -lz \
-          -lkernel \
+LDLIBS := -lkernel \
           -lSceSystemService \
           -lSceUserService \
           -lSceAppInstUtil \
