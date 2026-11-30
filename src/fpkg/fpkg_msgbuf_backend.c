@@ -307,6 +307,13 @@ static int msgbuf_install(void *context,
                (unsigned long)records[invalid_index].address);
         return -1;
     }
+    /* The transport's initial IODUMP is complete. Wait once before the
+     * first GET_MSGBUF operation: table snapshot on 12.x, worker upload
+     * on code-hook firmware. */
+    if (a53_transport_msgbuf_wait_quiet() != 0) {
+        klog_printf("kstuff-ng: fpkg: [!] MDSR did not stabilize before GET_MSGBUF\n");
+        return FPKG_PATCH_FAILURE;
+    }
     blob = calloc(1, upload_size);
     if (!blob)
         goto out;

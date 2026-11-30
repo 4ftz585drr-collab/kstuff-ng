@@ -547,7 +547,6 @@ static int install_msgbuf(uint32_t firmware)
         .persistent = 1,
         .batch = 1,
         .mixed_io = 0,
-        .wait_msgbuf_quiet_before_mailbox = 1,
         .target = target,
     };
     if(!fpkg_patch_target_supported(firmware, target))

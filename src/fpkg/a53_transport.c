@@ -1353,11 +1353,6 @@ int a53_transport_initialize(const struct a53_transport_options *options) {
     g_mp4sc = 0;
     if (find_mp4_device() != 0)
         return -1;
-    if (options->wait_msgbuf_quiet_before_mailbox &&
-        a53_transport_msgbuf_wait_quiet() != 0) {
-        klog_printf("kstuff-ng: fpkg: [!] MDSR did not stabilize before initial MP4 IODUMP\n");
-        return -1;
-    }
     return initialize_mailbox();
 }
 

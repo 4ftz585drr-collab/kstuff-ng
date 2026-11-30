@@ -9,7 +9,6 @@ struct a53_transport_options {
     int persistent;
     int batch;
     int mixed_io;
-    int wait_msgbuf_quiet_before_mailbox;
     enum fpkg_target_type target;
 };
 
