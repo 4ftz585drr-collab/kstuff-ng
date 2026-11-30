@@ -389,7 +389,7 @@ static int msgbuf_install(void *context,
             memcpy(code_body, hook_stock + MSGBUF_DECI_PREFIX_SIZE,
                    ml.body_size);
             const uint32_t branch = 0x14000000U |
-                ((uint32_t)(delta >> 2) & 0x03ffffffU);
+                ((uint32_t)(delta / 4) & 0x03ffffffU);
             memcpy(code_body + ml.hook_pad_size, &branch, sizeof(branch));
             klog_printf("kstuff-ng: fpkg: Writing GET_BACKTRACE code jump: "
                         "payload 0x%x B, jump 4 B\n", ml.body_size);
