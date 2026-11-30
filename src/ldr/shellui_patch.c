@@ -49,7 +49,7 @@ enum { PID_LOOKUP_ERROR = -2, PID_NOT_FOUND = -1 };
     __attribute__((used, noinline, section(#name))) static return_type name##_func arguments
 
 #define HOOK_START(name) __start_##name
-#define HOOK_SIZE(name) ((size_t)(__stop_##name - __start_##name))
+#define HOOK_SIZE(name) ((size_t)((uintptr_t)__stop_##name - (uintptr_t)__start_##name))
 
 #define SHELLUI_PAGE_SIZE 0x4000ull
 #define KEKCALL_REMOTE_SYSCALL 0x500000027ull

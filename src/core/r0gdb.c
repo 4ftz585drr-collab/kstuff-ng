@@ -379,8 +379,9 @@ int r0gdb_setup(int do_swapgs)
     if(init_run)
         return 0;
     //mlock all our code & data
-    mlock(_start, _end-_start);
-    for(size_t i = 0; i < _end-_start; i += 4096)
+    const size_t image_size = (size_t)((uintptr_t)_end - (uintptr_t)_start);
+    mlock(_start, image_size);
+    for(size_t i = 0; i < image_size; i += 4096)
         *(volatile char*)(_start+i);
     // Keep the tracing thread on one allowed scheduler CPU, then derive its
     // APIC/TSS slot from pcpu instead of assuming a fixed CPU-to-APIC map.

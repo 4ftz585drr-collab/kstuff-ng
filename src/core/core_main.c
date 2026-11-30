@@ -906,8 +906,8 @@ static int install_shellcore_fpkg_hook(
     uint64_t dmap, uint64_t cr3,
     struct shellcore_locked_pages* locked)
 {
-    const size_t blob_size = (size_t)(fpkg_mount_blob_end
-                                    - fpkg_mount_blob_start);
+    const size_t blob_size = (size_t)((uintptr_t)fpkg_mount_blob_end
+                                    - (uintptr_t)fpkg_mount_blob_start);
     static unsigned char prepared_blob[SHELLCORE_FPKG_WRAPPER_MAP_SIZE];
     uint64_t helper_target[3] = {0};
     uint64_t api_got[4] = {0}, api_target[4] = {0};
@@ -1169,8 +1169,8 @@ static int install_shellcore_power_hooks(
     }
     const uint64_t site = base + shell_site;
     const uint64_t call_site = base + shell_call;
-    const size_t blob_size = (size_t)(fpkg_resume_blob_end
-                                    - fpkg_resume_blob_start);
+    const size_t blob_size = (size_t)((uintptr_t)fpkg_resume_blob_end
+                                    - (uintptr_t)fpkg_resume_blob_start);
     unsigned char readback[sizeof(original_prologue)];
     unsigned char prepared_blob[1024];
     unsigned char jump[sizeof(original_prologue)];
@@ -2003,7 +2003,7 @@ int core_main(void* ds, int a, int b, uintptr_t c, uintptr_t d)
 
     char msg[128];
     snprintf(msg, sizeof(msg), "Welcome To Kstuff NG 1.00\nPlayStation 5 FW: %x.%02x (%s)\nBy EchoStretch, Drakmor, ArkSama and Fuuko",
-             fwver >> 8, fwver & 0xFF, console_type);
+             (unsigned int)(fwver >> 8), (unsigned int)(fwver & 0xFF), console_type);
     notify(msg);
     return 0;
 #endif
