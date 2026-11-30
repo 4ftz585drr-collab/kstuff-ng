@@ -496,8 +496,6 @@ static int patch_shellui(int pid) {
         return -1;
     }
 
-    LOG_PUTS("Successfully patched SceShellUI trophy IsServerAvailable");
-
     /* ---------- Kit-only device-info / expiration hooks ---------- */
     int is_kit = (sceKernelIsTestKit() || sceKernelIsDevKit());
 
@@ -533,6 +531,11 @@ static int patch_shellui(int pid) {
         LOG_PUTS("Successfully hooked libkernel ioctl");
     }
 
+    if (is_kit) {
+        LOG_PUTS("Successfully patched SceShellUI (testkit/devkit)");
+    } else {
+        LOG_PUTS("Successfully patched SceShellUI trophy IsServerAvailable");
+    }
     return 0;
 }
 
