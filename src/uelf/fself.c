@@ -64,6 +64,7 @@ struct fself_header_info
 static struct
 {
     uint64_t header;
+    uint64_t cr3;
     uint32_t size;
     int valid;
     struct fself_header_info info;
@@ -72,11 +73,20 @@ static struct
 static struct
 {
     uint64_t ctx;
+    uint64_t cr3;
     uint64_t header;
     uint32_t size;
     uint64_t snapshot[8];
     int valid;
 } s_context_cache;
+
+static struct
+{
+    uint64_t ctx;
+    uint64_t cr3;
+    uint64_t phys;
+    int valid;
+} s_context_mapping;
 
 static int copy_from_kernel_buffer(void* dst, uint64_t src, uint64_t src_end, uint64_t offset, size_t sz)
 {
@@ -145,10 +155,12 @@ static void load_header_fself_authinfo(uint64_t header, uint32_t size, struct fs
 
 static struct fself_header_info* get_header_fself_info(uint64_t header, uint32_t size)
 {
-    if(!s_header_cache.valid || s_header_cache.header != header || s_header_cache.size != size)
+    if(!s_header_cache.valid || s_header_cache.header != header
+       || s_header_cache.cr3 != cr3_phys || s_header_cache.size != size)
     {
         METRIC_INC(fself_header_cache_misses);
         s_header_cache.header = header;
+        s_header_cache.cr3 = cr3_phys;
         s_header_cache.size = size;
         s_header_cache.valid = 1;
         parse_header_fself(header, size, &s_header_cache.info);
@@ -180,6 +192,7 @@ static int same_context_fself_info(uint64_t ctx, const uint64_t snapshot[8])
 {
     return s_context_cache.valid
         && s_context_cache.ctx == ctx
+        && s_context_cache.cr3 == cr3_phys
         && !memcmp(s_context_cache.snapshot, snapshot, sizeof(s_context_cache.snapshot));
 }
 
@@ -187,21 +200,56 @@ static void remember_context_fself_info(uint64_t ctx, uint64_t header, uint32_t 
                                         const uint64_t snapshot[8])
 {
     s_context_cache.ctx = ctx;
+    s_context_cache.cr3 = cr3_phys;
     s_context_cache.header = header;
     s_context_cache.size = size;
     memcpy(s_context_cache.snapshot, snapshot, sizeof(s_context_cache.snapshot));
     s_context_cache.valid = 1;
 }
 
+static int copy_context_fself_snapshot(uint64_t ctx, uint64_t snapshot[8], int* used_mapping)
+{
+    uint64_t phys, phys_limit;
+    *used_mapping = 0;
+    if(s_context_mapping.valid && s_context_mapping.ctx == ctx
+       && s_context_mapping.cr3 == cr3_phys)
+    {
+        memcpy(snapshot, DMEM + s_context_mapping.phys, sizeof(s_context_cache.snapshot));
+        *used_mapping = 1;
+        return 0;
+    }
+
+    s_context_mapping.valid = 0;
+    if(virt2phys(ctx, &phys, &phys_limit) && phys_limit >= phys
+       && phys_limit - phys >= sizeof(s_context_cache.snapshot))
+    {
+        memcpy(snapshot, DMEM + phys, sizeof(s_context_cache.snapshot));
+        s_context_mapping.ctx = ctx;
+        s_context_mapping.cr3 = cr3_phys;
+        s_context_mapping.phys = phys;
+        s_context_mapping.valid = 1;
+        return 0;
+    }
+    return copy_from_kernel(snapshot, ctx, sizeof(s_context_cache.snapshot));
+}
+
 static int get_context_fself_info(uint64_t ctx, uint16_t* e_type, int* is_ps4, uint64_t* authinfo, int* have_authinfo)
 {
     uint64_t ctx_data[8];
+    int used_mapping;
     if(!ctx)
         return 0;
-    if(copy_from_kernel(ctx_data, ctx, sizeof(ctx_data)))
+    if(copy_context_fself_snapshot(ctx, ctx_data, &used_mapping))
         return 0;
     if(!same_context_fself_info(ctx, ctx_data))
     {
+        /* A changed snapshot may also mean that this VA was remapped. */
+        if(used_mapping)
+        {
+            s_context_mapping.valid = 0;
+            if(copy_from_kernel(ctx_data, ctx, sizeof(ctx_data)))
+                return 0;
+        }
         METRIC_INC(fself_context_cache_misses);
         s_header_cache.valid = 0;
         remember_context_fself_info(ctx, ctx_data[7], (uint32_t)ctx_data[1], ctx_data);
@@ -287,6 +335,7 @@ void handle_fself_syscall(uint64_t* regs)
 {
     s_header_cache.valid = 0;
     s_context_cache.valid = 0;
+	s_context_mapping.valid = 0;
 	start_syscall_with_dbgregs(regs, dbgregs_for_fself);
 }
 
