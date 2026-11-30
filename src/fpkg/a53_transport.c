@@ -2682,19 +2682,36 @@ static struct fpkg_backtrace_packet *build_backtrace_packet(
 static int read_worker_deci_result(uint64_t buffer, uint32_t request_size,
                                    uint64_t nonce,
                                    struct fpkg_bootstrap_worker_result *out) {
+    enum { WORKER_RESPONSE_SIZE = sizeof(struct sdbgp_command) +
+                                  sizeof(struct fpkg_bootstrap_deci_result) };
     uint8_t raw[SDBGP_SCAN_SIZE];
     struct sdbgp_response_view view;
     struct sdbgp_command response;
     size_t response_off = 0;
     if (!buffer || !out ||
-        request_size > sizeof(raw) - sizeof(struct deci5s_cmd_hdr) - 0x28U ||
-        kernel_copyout(buffer, raw, sizeof(raw)) != 0 ||
-        locate_sdbgp_response(raw, sizeof(raw), request_size, 0, 1,
+        request_size > sizeof(raw) - sizeof(struct deci5s_cmd_hdr) -
+                       WORKER_RESPONSE_SIZE)
+        return -1;
+    const size_t response_cap = sizeof(raw) - request_size;
+    if (kernel_copyout(buffer + request_size, raw, response_cap) != 0 ||
+        locate_sdbgp_response(raw, response_cap, 0, 0, 1,
                               &view) != 0 ||
         find_response_command(raw, &view, 0, SDBGP_RES_GET_BACKTRACE,
                               &response_off, &response) != 0 ||
-        response.self_size != 0x28U || response.total_size != 0x28U ||
         response.packet_no != 0 || response.flags != 0)
+        return -1;
+
+    /* A longer, valid GET_BACKTRACE response is stock; the worker returns
+     * exactly WORKER_RESPONSE_SIZE bytes. The caller also requires sent == 0. */
+    if (response.total_size > WORKER_RESPONSE_SIZE &&
+        response.self_size <= WORKER_RESPONSE_SIZE) {
+        uint64_t response_nonce;
+        memcpy(&response_nonce, raw + response_off +
+               sizeof(struct sdbgp_command), sizeof(response_nonce));
+        return response_nonce == nonce ? -1 : 1;
+    }
+    if (response.self_size != WORKER_RESPONSE_SIZE ||
+        response.total_size != WORKER_RESPONSE_SIZE)
         return -1;
     struct fpkg_bootstrap_deci_result deci;
     memcpy(&deci, raw + response_off + sizeof(struct sdbgp_command),
