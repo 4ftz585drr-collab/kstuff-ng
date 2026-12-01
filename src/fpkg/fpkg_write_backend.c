@@ -19,10 +19,11 @@ struct write_firmware {
     uint32_t firmware;
     enum fpkg_target_type target;
     uint64_t worker_pa, backtrace_pointer_pa, worker_va, backtrace_va;
+    uint64_t response_helper_va;
 };
 
-#define WRITE_PROFILE(fw, worker_pa, pointer_pa, worker_va, backtrace_va) \
-    {fw, FPKG_TARGET_RETAIL, worker_pa, pointer_pa, worker_va, backtrace_va}
+#define WRITE_PROFILE(fw, target, worker_pa, pointer_pa, worker_va, backtrace_va, response_va) \
+    {fw, target, worker_pa, pointer_pa, worker_va, backtrace_va, response_va}
 static const struct write_firmware g_profiles[] = {
 #include "fpkg_write_profiles.inc"
 };
@@ -32,25 +33,6 @@ _Static_assert(FPKG_WRITE_COUNT == FPKG_BOOTSTRAP_RECORD_COUNT,
                "WRITE_MEMORY record count");
 _Static_assert(sizeof(struct fpkg_bootstrap_record) == 16,
                "WRITE_MEMORY record ABI");
-/* The first BL in each pinned stock GET_BACKTRACE calls this DECI response
- * helper. It is used directly; the stock handler itself is never entered. */
-static uint64_t response_helper_va(uint64_t stock_handler_va) {
-    switch (stock_handler_va) {
-    case 0x1114f4ULL:
-    case 0x111574ULL: return 0x10dd54ULL;
-    case 0x112598ULL: return 0x10efb0ULL;
-    case 0x112628ULL: return 0x10f018ULL;
-    case 0x1120d0ULL: return 0x10ecc0ULL;
-    case 0x111a90ULL: return 0x10eee4ULL;
-    case 0x111860ULL: return 0x10edb0ULL;
-    case 0x111914ULL: return 0x10ee5cULL;
-    case 0x111eacULL: return 0x10f1d4ULL;
-    case 0x111ed8ULL: return 0x10f200ULL;
-    case 0x111d84ULL: return 0x10f0e4ULL;
-    default: return 0;
-    }
-}
-
 static int write_install(void *context,
                          const struct fpkg_bootstrap_record *records,
                          uint32_t count) {
@@ -64,7 +46,7 @@ static int write_install(void *context,
             profile->worker_va, profile->worker_pa, profile->backtrace_va,
             profile->backtrace_pointer_pa, FPKG_WRITE_BLOB_SIZE, 1))
         return FPKG_PATCH_FAILURE;
-    const uint64_t response_helper = response_helper_va(profile->backtrace_va);
+    const uint64_t response_helper = profile->response_helper_va;
     if (!response_helper)
         return FPKG_PATCH_FAILURE;
     const struct fpkg_bootstrap_address_range ranges[] = {
@@ -146,8 +128,9 @@ out:
 
 int fpkg_write_enable(struct fpkg_patch_transport *transport, uint32_t firmware,
                      enum fpkg_target_type target) {
-    if (!transport || target != FPKG_TARGET_RETAIL ||
-        firmware > 0x11400000U)
+    if (!transport ||
+        (target != FPKG_TARGET_RETAIL && target != FPKG_TARGET_TESTKIT &&
+         target != FPKG_TARGET_DEVKIT) || firmware > 0x11400000U)
         return -1;
     const struct write_firmware *profile = fpkg_bootstrap_find_profile(
         g_profiles, sizeof(g_profiles) / sizeof(g_profiles[0]),

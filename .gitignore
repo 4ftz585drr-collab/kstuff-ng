@@ -7,4 +7,5 @@ build/*
 /src/kelf
 /src/structs.inc
 /src/uelf/uelf
+__pycache__/
 

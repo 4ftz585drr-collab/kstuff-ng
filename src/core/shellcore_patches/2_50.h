@@ -44,6 +44,20 @@ static struct shellcore_patch shellcore_patches_250_retail[] = {
 };
 
 static struct shellcore_patch shellcore_patches_250_testkit[] = {
+    {0x3b986c, "\x66\x0f\x1f\x44\x00\x00", 6}, // force getSceSysDirPath to take isDebuggerOrAppHomeLaunchedApp=1 path, by ArkSama
+    {0x7e2184, "\xeb", 1}, // fix trophies not unlocking in certain games
+    {0x7c5b26, "\x90\x90\x90\x90\x90", 5}, // disable game error message
+    {0x220a5b, "\x90\xe9", 2}, // PS4 Disc Installer Patch 1
+    {0x220ad8, "\x90\xe9", 2}, // PS5 Disc Installer Patch 1
+    {0x220bdb, "\xeb", 1}, // PS4 PKG Installer Patch 1
+    {0x220caf, "\xeb", 1}, // PS5 PKG Installer Patch 1
+    {0x22111a, "\x90\xe9", 2}, // PS4 PKG Installer Patch 2
+    {0x2212ee, "\xeb", 1}, // PS5 PKG Installer Patch 2
+    {0x2216a5, "\x90\xe9", 2}, // PS4 PKG Installer Patch 3
+    {0x221742, "\x90\xe9", 2}, // PS5 PKG Installer Patch 3
+    {0x492307, "\xeb", 1}, // PS4 PKG Installer Patch 4
+    {0x49241c, "\xeb", 1}, // PS5 PKG Installer Patch 4
+    {0x493d10, "\x48\x31\xc0\xc3", 4}, // PKG Installer
 };
 
 static struct shellcore_patch shellcore_patches_250_devkit[] = {

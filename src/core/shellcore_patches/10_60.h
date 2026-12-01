@@ -45,9 +45,43 @@ static struct shellcore_patch shellcore_patches_1060_retail[] = {
 };
 
 static struct shellcore_patch shellcore_patches_1060_testkit[] = {
+    {0x7687e0, "\xc3", 1}, // callback to sceRifManagerRegisterActivationCallback
+    {0x16c95e0, "\x31\xc0\xc3", 3}, // VR
+    {0x16cd9e0, "\x31\xc0\xc3", 3}, // VR2 Update bypass
+    {0x5f8091, "\x66\x90", 2}, // force getSceSysDirPath to take isDebuggerOrAppHomeLaunchedApp=1 path, by ArkSama
+    {0xad09b1, "\xeb", 1}, // fix trophies not unlocking in certain games
+    {0xaada63, "\xeb\x03", 2}, // disable game error message
+    {0x310820, "\x90\xe9", 2}, // PS4 Disc Installer Patch 1
+    {0x31089a, "\x90\xe9", 2}, // PS5 Disc Installer Patch 1
+    {0x31099c, "\xeb", 1}, // PS4 PKG Installer Patch 1
+    {0x310a70, "\xeb", 1}, // PS5 PKG Installer Patch 1
+    {0x310e77, "\x90\xe9", 2}, // PS4 PKG Installer Patch 2
+    {0x31101f, "\xeb", 1}, // PS5 PKG Installer Patch 2
+    {0x3113ce, "\x90\xe9", 2}, // PS4 PKG Installer Patch 3
+    {0x311461, "\x90\xe9", 2}, // PS5 PKG Installer Patch 3
+    {0x7207b8, "\xeb", 1}, // PS4 PKG Installer Patch 4
+    {0x723c02, "\xeb", 1}, // PS5 PKG Installer Patch 4
+    {0x7272a0, "\x48\x31\xc0\xc3", 4}, // PKG Installer
 };
 
 static struct shellcore_patch shellcore_patches_1060_devkit[] = {
+    {0x769ff0, "\xc3", 1}, // callback to sceRifManagerRegisterActivationCallback
+    {0x16cadf0, "\x31\xc0\xc3", 3}, // VR
+    {0x16cf1f0, "\x31\xc0\xc3", 3}, // VR2 Update bypass
+    {0x5f98c1, "\x66\x90", 2}, // force getSceSysDirPath to take isDebuggerOrAppHomeLaunchedApp=1 path, by ArkSama
+    {0xad21d1, "\xeb", 1}, // fix trophies not unlocking in certain games
+    {0xaaf283, "\xeb\x03", 2}, // disable game error message
+    {0x3122a0, "\x90\xe9", 2}, // PS4 Disc Installer Patch 1
+    {0x31231a, "\x90\xe9", 2}, // PS5 Disc Installer Patch 1
+    {0x31241c, "\xeb", 1}, // PS4 PKG Installer Patch 1
+    {0x3124f0, "\xeb", 1}, // PS5 PKG Installer Patch 1
+    {0x3128f7, "\x90\xe9", 2}, // PS4 PKG Installer Patch 2
+    {0x312a9f, "\xeb", 1}, // PS5 PKG Installer Patch 2
+    {0x312e4e, "\x90\xe9", 2}, // PS4 PKG Installer Patch 3
+    {0x312ee1, "\x90\xe9", 2}, // PS5 PKG Installer Patch 3
+    {0x721fc8, "\xeb", 1}, // PS4 PKG Installer Patch 4
+    {0x725412, "\xeb", 1}, // PS5 PKG Installer Patch 4
+    {0x728ab0, "\x48\x31\xc0\xc3", 4}, // PKG Installer
 };
 
 #endif // SHELLCORE_PATCHES_10_60

@@ -27,13 +27,9 @@
  * page. The next mapped segment begins at 0x123000/0x124000 respectively. */
 #define MSGBUF_NEW_WORKER_VA_1160 0x122608
 #define MSGBUF_NEW_WORKER_VA_1200 0x123608
-/* Devkit 13.60 text extends through 0x12459c; leave a DMA prefix margin. */
-#define MSGBUF_NEW_WORKER_VA_1360_DEVKIT 0x124688
-#define MSGBUF_NEW_DISPATCH_VA_1160 0x11e2a8
-#define MSGBUF_NEW_DISPATCH_VA_1200 0x11f2b0
+/* Devkit 12.x/13.x text extends through 0x12459c. */
+#define MSGBUF_NEW_WORKER_VA_12_13_DEVKIT 0x124688
 #define MSGBUF_NEW_MAX_LANDING_SPAN 0x9e0
-#define MSGBUF_NEW_DATA_VA_1160 0x11e000
-#define MSGBUF_NEW_DATA_VA_1200 0x11f000
 #define MSGBUF_NEW_DATA_SIZE 0x2300
 /* Publish the command type, size, and handler of GET_BACKTRACE. Stock SDBG
  * dispatch looks up the type at entry+8 and calls the handler at entry+0x18;

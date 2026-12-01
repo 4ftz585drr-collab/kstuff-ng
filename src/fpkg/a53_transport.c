@@ -2,6 +2,7 @@
 #include "fpkg_bootstrap_common.h"
 #include <ps5/klog.h>
 #include "fpkg_msgbuf_layout.h"
+#include "fpkg_msgbuf_profile.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -1348,8 +1349,7 @@ int a53_transport_initialize(const struct a53_transport_options *options) {
     g_persistent = options->persistent;
     g_batch = options->batch;
     g_mixed_io = options->mixed_io;
-    g_target = options->target == FPKG_TARGET_DEVKIT ?
-               FPKG_TARGET_DEVKIT : FPKG_TARGET_RETAIL;
+    g_target = options->target;
     g_mp4sc = 0;
     if (find_mp4_device() != 0)
         return -1;
@@ -1991,32 +1991,29 @@ static int msgbuf_read_window_on_core(uint32_t firmware, uint64_t address,
                    "GET_MSGBUF read response layout");
     const uint64_t magic = 0xcbb3d18a1aa5daefULL;
     const int fw1160 = firmware == 0x11600000U;
-    const int devkit1200 = firmware == 0x12000000U &&
-                           g_target == FPKG_TARGET_DEVKIT;
-    const int devkit1360 = firmware == 0x13600000U &&
-                           g_target == FPKG_TARGET_DEVKIT;
-    const uint64_t data_va = fw1160 ? MSGBUF_NEW_DATA_VA_1160 :
-                             (devkit1200 || devkit1360) ? 0x120000ULL :
-                                          MSGBUF_NEW_DATA_VA_1200;
+    const struct fpkg_msgbuf_address_profile *profile =
+        fpkg_msgbuf_address_profile_for(firmware, g_target);
+    if (!profile)
+        return -1;
+    const int devkit = g_target == FPKG_TARGET_DEVKIT;
+    const int devkit1160 = fw1160 && devkit;
+    const int devkit12_13 = !fw1160 && devkit;
+    const uint64_t data_va = profile->dispatch_entry_va & ~0xfffULL;
     const uint64_t table_publish_pa = data_va +
         (fw1160 ? MSGBUF_NEW_TABLE_PUBLISH_OFF_1160 :
                   MSGBUF_NEW_TABLE_PUBLISH_OFF_1200) + 0x87f00000ULL;
-    const uint64_t hook_pa = (devkit1360 ? 0x1119bcULL :
-        devkit1200 ? 0x1119b8ULL :
-        fw1160 ? 0x110f3cULL :
-        firmware < 0x13000000U ? 0x1115f0ULL : 0x1115f4ULL) +
-        0x87f00000ULL;
+    const uint64_t hook_pa = profile->handler_va + 0x87f00000ULL;
     const int aligned_hook =
         firmware >= 0x12000000U && firmware < 0x13000000U;
     const uint32_t hook_prefix = aligned_hook ?
         MSGBUF_DECI_PREFIX_SIZE : MSGBUF_SHARED_BT_PREFIX_SIZE;
-    const uint64_t code_lo = fw1160 ? 0x88011140ULL :
-        (devkit1200 || devkit1360) ? 0x88011bc0ULL : 0x880117f8ULL;
+    const uint64_t code_lo = profile->stub_pa - MSGBUF_DECI_PREFIX_SIZE;
     const uint64_t code_landing = fw1160 ? 0x88020300ULL : 0x88021300ULL;
-    const uint64_t tail_lo = devkit1360 ? 0x880245a0ULL :
-                             fw1160 ? 0x880225a0ULL : 0x880235a0ULL;
-    const uint64_t tail_landing = devkit1360 ? 0x88024f00ULL :
-                                  fw1160 ? 0x88023d10ULL : 0x88024d10ULL;
+    const uint64_t worker_pa = profile->worker_va + 0x87f00000ULL;
+    const uint64_t tail_lo = worker_pa - (devkit ? 0xe8U : 0x68U);
+    const uint64_t tail_landing = ((worker_pa +
+        (devkit ? 0xfffU : 0x1fffU)) & ~0xfffULL) -
+        (devkit ? 0x100U : 0x2f0U);
     uint64_t landing = 0, dma_size = 0;
     int restore_dma_window = 0;
     if (!g_initialized || !out || !size || size > 0x3000U ||
@@ -2035,8 +2032,9 @@ static int msgbuf_read_window_on_core(uint32_t firmware, uint64_t address,
         address + size <= hook_pa - hook_prefix +
                           (aligned_hook ? MSGBUF_1200_BT_HOOK_STOCK_SIZE :
                                           MSGBUF_SHARED_BT_HOOK_STOCK_SIZE))
-        landing = fw1160 ? 0x8801dea0ULL :
-                  (devkit1200 || devkit1360) ? 0x8801f0a0ULL :
+        landing = devkit1160 ? 0x8801e3e0ULL :
+                  fw1160 ? 0x8801dea0ULL :
+                  devkit12_13 ? 0x8801f0a0ULL :
                   0x8801eba0ULL;
     else if (address >= code_lo && address + size <= code_landing)
         landing = code_landing;
@@ -2330,19 +2328,14 @@ int a53_transport_msgbuf_far_write(uint32_t firmware, uint64_t target,
                     0x88700000ULL) == 0xffffffffef904000ULL,
                    "GET_MSGBUF MDSR source offset must wrap in 64 bits");
     const uint64_t magic = 0xcbb3d18a1aa5daefULL;
-    const int devkit1360 = firmware == 0x13600000U &&
-                           g_target == FPKG_TARGET_DEVKIT;
-    const uint64_t expected_target = devkit1360 ?
-            MSGBUF_NEW_WORKER_VA_1360_DEVKIT + 0x87f00000ULL :
-            firmware == 0x11600000U ?
-            MSGBUF_NEW_WORKER_VA_1160 + 0x87f00000ULL :
-            MSGBUF_NEW_WORKER_VA_1200 + 0x87f00000ULL;
-    if (!msgbuf_firmware_supported(firmware) ||
+    const struct fpkg_msgbuf_address_profile *profile =
+        fpkg_msgbuf_address_profile_for(firmware, g_target);
+    const uint64_t expected_target = profile ?
+        profile->worker_va + 0x87f00000ULL : 0;
+    if (!profile || !msgbuf_firmware_supported(firmware) ||
         target != expected_target ||
         target < MSGBUF_DECI_PREFIX_SIZE ||
-        target + source_size > (devkit1360 ? 0x88025000ULL :
-            firmware == 0x11600000U ? 0x88023000ULL :
-            0x88024000ULL)) {
+        target + source_size > ((expected_target + 0xfffU) & ~0xfffULL)) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF landing exceeds the verified page tail\n");
         return -2;
     }
@@ -2527,16 +2520,13 @@ static int msgbuf_publish_data_on_lane(uint32_t firmware, uint64_t data_pa,
     enum { WRAPPER_SIZE = 0x40U, PROBE_PAYLOAD_OFF = 0x20000U };
     const uint64_t magic = 0xcbb3d18a1aa5daefULL;
     const uint64_t source_pa = A53_DMA_BASE_PA + 0x10000ULL;
-    const int devkit1200 = firmware == 0x12000000U &&
-                           g_target == FPKG_TARGET_DEVKIT;
-    const int devkit1360 = firmware == 0x13600000U &&
-                           g_target == FPKG_TARGET_DEVKIT;
+    const struct fpkg_msgbuf_address_profile *profile =
+        fpkg_msgbuf_address_profile_for(firmware, g_target);
+    if (!profile)
+        return -2;
     const int aligned_code = firmware >= 0x12000000U &&
                              firmware < 0x13000000U;
-    const uint64_t code_pa = (devkit1360 ? 0x1119bcULL :
-        devkit1200 ? 0x1119b8ULL :
-        firmware == 0x11600000U ? 0x110f3cULL :
-        aligned_code ? 0x1115f0ULL : 0x1115f4ULL) + 0x87f00000ULL;
+    const uint64_t code_pa = profile->handler_va + 0x87f00000ULL;
     const uint32_t code_size = aligned_code ? MSGBUF_ALIGNED_BT_BODY_SIZE :
                                               MSGBUF_SHARED_BT_BODY_SIZE;
     const int code_publication = MSGBUF_CODE_ONLY_FIRMWARE(firmware) &&
@@ -2544,9 +2534,7 @@ static int msgbuf_publish_data_on_lane(uint32_t firmware, uint64_t data_pa,
     /* Publish through lane0, the same lane that stages the worker. */
     const int lane1 = 0;
     const uint64_t expected_pa =
-        (firmware == 0x11600000U ? MSGBUF_NEW_DATA_VA_1160 :
-          (devkit1200 || devkit1360) ? 0x120000ULL :
-          MSGBUF_NEW_DATA_VA_1200) +
+        (profile->dispatch_entry_va & ~0xfffULL) +
           (firmware == 0x11600000U ?
            MSGBUF_NEW_TABLE_PUBLISH_OFF_1160 :
            MSGBUF_NEW_TABLE_PUBLISH_OFF_1200) + 0x87f00000ULL;

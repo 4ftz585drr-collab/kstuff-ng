@@ -37,9 +37,37 @@ static struct shellcore_patch shellcore_patches_320_retail[] = {
 };
 
 static struct shellcore_patch shellcore_patches_320_testkit[] = {
+    {0x40387c, "\x66\x0f\x1f\x44\x00\x00", 6}, // force getSceSysDirPath to take isDebuggerOrAppHomeLaunchedApp=1 path, by ArkSama
+    {0x8bfc24, "\xeb", 1}, // fix trophies not unlocking in certain games
+    {0x8a3756, "\x90\x90\x90\x90\x90", 5}, // disable game error message
+    {0x25c4eb, "\x90\xe9", 2}, // PS4 Disc Installer Patch 1
+    {0x25c568, "\x90\xe9", 2}, // PS5 Disc Installer Patch 1
+    {0x25c66b, "\xeb", 1}, // PS4 PKG Installer Patch 1
+    {0x25c73f, "\xeb", 1}, // PS5 PKG Installer Patch 1
+    {0x25cbd5, "\x90\xe9", 2}, // PS4 PKG Installer Patch 2
+    {0x25cdc0, "\xeb", 1}, // PS5 PKG Installer Patch 2
+    {0x25d185, "\x90\xe9", 2}, // PS4 PKG Installer Patch 3
+    {0x25d222, "\x90\xe9", 2}, // PS5 PKG Installer Patch 3
+    {0x4e64d7, "\xeb", 1}, // PS4 PKG Installer Patch 4
+    {0x4e65ec, "\xeb", 1}, // PS5 PKG Installer Patch 4
+    {0x4e7ee0, "\x48\x31\xc0\xc3", 4}, // PKG Installer
 };
 
 static struct shellcore_patch shellcore_patches_320_devkit[] = {
+    {0x403a7c, "\x66\x0f\x1f\x44\x00\x00", 6}, // force getSceSysDirPath to take isDebuggerOrAppHomeLaunchedApp=1 path, by ArkSama
+    {0x8bfe04, "\xeb", 1}, // fix trophies not unlocking in certain games
+    {0x8a3936, "\x90\x90\x90\x90\x90", 5}, // disable game error message
+    {0x25ca6b, "\x90\xe9", 2}, // PS4 Disc Installer Patch 1
+    {0x25cae8, "\x90\xe9", 2}, // PS5 Disc Installer Patch 1
+    {0x25cbeb, "\xeb", 1}, // PS4 PKG Installer Patch 1
+    {0x25ccbf, "\xeb", 1}, // PS5 PKG Installer Patch 1
+    {0x25d155, "\x90\xe9", 2}, // PS4 PKG Installer Patch 2
+    {0x25d340, "\xeb", 1}, // PS5 PKG Installer Patch 2
+    {0x25d705, "\x90\xe9", 2}, // PS4 PKG Installer Patch 3
+    {0x25d7a2, "\x90\xe9", 2}, // PS5 PKG Installer Patch 3
+    {0x4e66b7, "\xeb", 1}, // PS4 PKG Installer Patch 4
+    {0x4e67cc, "\xeb", 1}, // PS5 PKG Installer Patch 4
+    {0x4e80c0, "\x48\x31\xc0\xc3", 4}, // PKG Installer
 };
 
 #endif // SHELLCORE_PATCHES_3_20

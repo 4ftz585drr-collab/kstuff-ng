@@ -595,11 +595,6 @@ static int install_a53_write(struct fpkg_patch_transport *transport,
 
 static int install_sdbgp(uint32_t system_firmware)
 {
-    const struct a53_transport_options options = {
-        .persistent = 1,
-        .batch = 1,
-        .mixed_io = 1,
-    };
     char version[160];
     struct fpkg_patch_transport transport;
     enum fpkg_target_type local_target = FPKG_TARGET_ANY;
@@ -607,6 +602,12 @@ static int install_sdbgp(uint32_t system_firmware)
        detect_console_target(&local_target))
         return -1;
     const int direct_write = local_target == FPKG_TARGET_RETAIL;
+    const struct a53_transport_options options = {
+        .persistent = 1,
+        .batch = 1,
+        .mixed_io = 1,
+        .target = local_target,
+    };
 
     if(a53_transport_initialize(&options))
         return install_stage_failed("initialize grouped SDBGP transport",
@@ -639,7 +640,7 @@ static int install_sdbgp(uint32_t system_firmware)
     if(!transport.publish_code)
         return install_stage_failed(
             "validate cross-core SDBGP publication layout", -1);
-    if(target == FPKG_TARGET_RETAIL && firmware <= 0x11400000U)
+    if(firmware <= 0x11400000U)
         return install_a53_write(&transport, firmware, target);
     if(a53_transport_enable_grouped_fpkg(
             &transport, FPKG_GROUPED_WRITE_LIMIT))
@@ -1175,10 +1176,8 @@ int fpkg_manager_prepare_resume_gate(void)
     if(detect_console_target(&target))
         return -1;
     if(target != FPKG_TARGET_RETAIL &&
-       !((firmware == 0x1200U &&
-          (target == FPKG_TARGET_TESTKIT || target == FPKG_TARGET_DEVKIT)) ||
-         (firmware == 0x1360U &&
-          (target == FPKG_TARGET_TESTKIT || target == FPKG_TARGET_DEVKIT))))
+       target != FPKG_TARGET_TESTKIT &&
+       target != FPKG_TARGET_DEVKIT)
         return 0;
     if(!fpkg_patch_target_supported(firmware << 16, target))
         return 0;

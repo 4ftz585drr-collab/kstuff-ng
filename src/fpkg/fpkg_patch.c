@@ -247,11 +247,6 @@ static const struct fpkg_profile *fpkg_find_profile(
     }
     if (generic)
         return generic;
-    /* Reviewed kit IO/DEV FPKG sites match the retail profile. */
-    if (((firmware == 0x12000000U || firmware == 0x13600000U) &&
-         target == FPKG_TARGET_TESTKIT) ||
-        (firmware == 0x13600000U && target == FPKG_TARGET_DEVKIT))
-        return retail;
     if (target == FPKG_TARGET_ANY)
         return retail ? retail : first;
     return NULL;

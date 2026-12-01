@@ -1,5 +1,6 @@
 #include "fpkg_msgbuf_backend.h"
 #include "fpkg_msgbuf_layout.h"
+#include "fpkg_msgbuf_profile.h"
 #include "a53_transport.h"
 #include "fpkg_bootstrap_common.h"
 #include <ps5/klog.h>
@@ -10,10 +11,7 @@
 #include <string.h>
 #include "utils.h"
 
-#include "fpkg_msgbuf_stock_data.inc"
-#include "fpkg_kit_stock.inc"
-#include "fpkg_msgbuf_1160_1200_code_stock.inc"
-#include "fpkg_msgbuf_13plus_code_stock.inc"
+#include "fpkg_msgbuf_code_stock.inc"
 #include "fpkg_msgbuf_restore_stock.inc"
 _Static_assert(sizeof(fpkg_msgbuf_1160_code_stock) ==
                    MSGBUF_SHARED_BT_PINNED_SIZE &&
@@ -29,34 +27,18 @@ _Static_assert(sizeof(fpkg_msgbuf_1200_devkit_code_stock) ==
 _Static_assert(sizeof(fpkg_msgbuf_1360_devkit_code_stock) ==
                    MSGBUF_SHARED_BT_PINNED_SIZE,
                "13.60 devkit pinned GET_BACKTRACE code size");
+_Static_assert(sizeof(fpkg_msgbuf_1160_devkit_code_stock) ==
+                   MSGBUF_SHARED_BT_PINNED_SIZE,
+               "11.60 devkit pinned GET_BACKTRACE code size");
 
 extern uint64_t sceKernelReadTsc(void);
-#define DECLARE_FPKG_MSGBUF_BLOB(tag) \
-    extern const uint8_t fpkg_msgbuf_blob_##tag##_start[]; \
-    extern const uint8_t fpkg_msgbuf_blob_##tag##_end[]
+extern const uint8_t fpkg_msgbuf_blob_common_start[];
+extern const uint8_t fpkg_msgbuf_blob_common_end[];
 
 _Static_assert(FPKG_BOOTSTRAP_RECORD_COUNT == FPKG_MSGBUF_RECORD_COUNT,
                "MSGBUF worker record count");
 _Static_assert(sizeof(struct fpkg_bootstrap_record) == 16,
                "MSGBUF record ABI");
-
-struct msgbuf_firmware {
-    uint64_t stub_pa;
-    const uint8_t *blob_start, *blob_end;
-    const uint8_t *stock;
-    uint32_t firmware;
-    enum fpkg_target_type target;
-};
-
-#define FPKG_MSGBUF_PROFILE(tag, blob_tag, fw, stub) { \
-    .stub_pa = stub, \
-    .blob_start = fpkg_msgbuf_blob_##blob_tag##_start, \
-    .blob_end = fpkg_msgbuf_blob_##blob_tag##_end, \
-    .stock = fpkg_msgbuf_stock_##tag, \
-    .firmware = fw, \
-    .target = FPKG_TARGET_RETAIL, \
-}
-#include "fpkg_msgbuf_profiles.inc"
 
 _Static_assert(MSGBUF_NEW_TABLE_PUBLISH_SIZE_1160 == 0x18U &&
                MSGBUF_NEW_TABLE_PUBLISH_SIZE_1200 == 0x18U &&
@@ -80,11 +62,11 @@ _Static_assert(MSGBUF_NEW_WORKER_VA_1160 - MSGBUF_DECI_PREFIX_SIZE >=
                MSGBUF_NEW_WORKER_VA_1200 - MSGBUF_DECI_PREFIX_SIZE >=
                    0x1235a0U,
                "GET_MSGBUF response must start after the dev text image");
-_Static_assert(MSGBUF_NEW_WORKER_VA_1360_DEVKIT -
+_Static_assert(MSGBUF_NEW_WORKER_VA_12_13_DEVKIT -
                    MSGBUF_DECI_PREFIX_SIZE >= 0x12459dU + 0x80U &&
-               MSGBUF_NEW_WORKER_VA_1360_DEVKIT +
+               MSGBUF_NEW_WORKER_VA_12_13_DEVKIT +
                    MSGBUF_SHARED_BT_UPLOAD_SIZE + 0x8cU <= 0x125000U,
-               "13.60 devkit worker and DMA spill must fit mapped text tail");
+               "12.x/13.x devkit worker and DMA spill must fit mapped text tail");
 _Static_assert(MSGBUF_NEW_HOOK_STOCK_SIZE ==
                    MSGBUF_DECI_PREFIX_SIZE + MSGBUF_NEW_MAX_TEXT_SIZE +
                        1U &&
@@ -129,49 +111,29 @@ struct msgbuf_layout {
     const uint8_t *restore_hook_stock;
 };
 
-static int msgbuf_layout_for(uint32_t firmware,
-                             enum fpkg_target_type target,
+static int msgbuf_layout_for(const struct fpkg_msgbuf_address_profile *profile,
                              struct msgbuf_layout *out) {
+    const uint32_t firmware = profile->firmware;
+    const enum fpkg_target_type target = profile->target;
     memset(out, 0, sizeof(*out));
     if ((firmware >= 0x11600000U && firmware <= 0x13600000U) ||
         firmware == 0x14000000U || firmware == 0x14100000U) {
         const int fw1160 = firmware == 0x11600000U;
-        const int devkit1200 = firmware == 0x12000000U &&
+        const int devkit1160 = fw1160 && target == FPKG_TARGET_DEVKIT;
+        const int devkit1200 = firmware >= 0x12000000U &&
+                               firmware < 0x13000000U &&
                                target == FPKG_TARGET_DEVKIT;
-        const int devkit1360 = firmware == 0x13600000U &&
-                               target == FPKG_TARGET_DEVKIT;
-        out->worker_va = devkit1360 ? MSGBUF_NEW_WORKER_VA_1360_DEVKIT :
-                         fw1160 ? MSGBUF_NEW_WORKER_VA_1160 :
-                                  MSGBUF_NEW_WORKER_VA_1200;
+        const int devkit13 = firmware >= 0x13000000U &&
+                             firmware <= 0x13600000U &&
+                             target == FPKG_TARGET_DEVKIT;
+        out->worker_va = profile->worker_va;
         out->worker_pa = out->worker_va + 0x87f00000ULL;
-        out->handler_va = devkit1360 ? 0x1119bcULL :
-                          devkit1200 ? 0x1119b8ULL :
-                          fw1160 ? 0x110f3cULL :
-                          firmware < 0x13000000U ? 0x1115f0ULL :
-                                                   0x1115f4ULL;
-        out->msgbuf_handler_va = devkit1360 ? 0x111b30ULL :
-                                 devkit1200 ? 0x111b2cULL :
-                                 fw1160 ? 0x1110b0ULL :
-                                 firmware < 0x13000000U ? 0x111764ULL :
-                                                          0x111768ULL;
-        out->read_memory_handler_va = devkit1360 ? 0x1111e8ULL :
-                                  devkit1200 ? 0x1111e4ULL :
-                                  fw1160 ? 0x1107c4ULL :
-                                  firmware < 0x13000000U ? 0x110e1cULL :
-                                                           0x110e20ULL;
-        out->response_va = devkit1360 ? 0x10f828ULL :
-                           fw1160 ? 0x10f0e4ULL :
-                           firmware < 0x13000000U ? 0x10f73cULL :
-                                                    0x10f740ULL;
-        out->dispatch_pa = (fw1160 ? 0x11e250ULL :
-                            (devkit1200 || devkit1360) ? 0x120258ULL :
-                            0x11f258ULL) + 0x87f00000ULL + 0x18U;
-        out->publish_pa = (fw1160 ? MSGBUF_NEW_DATA_VA_1160 :
-                           (devkit1200 || devkit1360) ? 0x120000ULL :
-                                        MSGBUF_NEW_DATA_VA_1200) +
-                          (fw1160 ? MSGBUF_NEW_TABLE_PUBLISH_OFF_1160 :
-                                    MSGBUF_NEW_TABLE_PUBLISH_OFF_1200) +
-                          0x87f00000ULL;
+        out->handler_va = profile->handler_va;
+        out->msgbuf_handler_va = profile->msgbuf_handler_va;
+        out->read_memory_handler_va = profile->read_memory_handler_va;
+        out->response_va = profile->response_va;
+        out->dispatch_pa = profile->dispatch_entry_va + 0x87f00018ULL;
+        out->publish_pa = out->dispatch_pa - 0x10U;
         out->publish_size = fw1160 ?
             MSGBUF_NEW_TABLE_PUBLISH_SIZE_1160 :
             MSGBUF_NEW_TABLE_PUBLISH_SIZE_1200;
@@ -192,18 +154,21 @@ static int msgbuf_layout_for(uint32_t firmware,
             out->hook_prefix_size = aligned ? MSGBUF_DECI_PREFIX_SIZE :
                                               MSGBUF_SHARED_BT_PREFIX_SIZE;
             out->hook_pad_size = aligned ? 0U : MSGBUF_SHARED_BT_PAD_SIZE;
-            out->pinned_hook_stock = devkit1360 ?
+            out->pinned_hook_stock = devkit13 ?
                 fpkg_msgbuf_1360_devkit_code_stock : devkit1200 ?
                 devkit_code_stock : fw1160 ?
-                fpkg_msgbuf_1160_code_stock : aligned ?
+                (devkit1160 ? fpkg_msgbuf_1160_devkit_code_stock :
+                              fpkg_msgbuf_1160_code_stock) : aligned ?
                 fpkg_msgbuf_1200_code_stock : fpkg_msgbuf_13plus_code_stock;
-            out->restore_hook_stock = devkit1360 ?
+            out->restore_hook_stock = devkit13 ?
                 fpkg_msgbuf_restore_stock_1360_devkit : devkit1200 ?
                 fpkg_msgbuf_restore_stock_1200_devkit : fw1160 ?
-                fpkg_msgbuf_restore_stock_1160 : aligned ?
+                (devkit1160 ? fpkg_msgbuf_restore_stock_1160_devkit :
+                              fpkg_msgbuf_restore_stock_1160) : aligned ?
                 fpkg_msgbuf_restore_stock_1200 :
                 fpkg_msgbuf_restore_stock_13plus;
         }
+        out->table_pa = out->handler_va + 0x87f00000ULL;
         return 1;
     }
     return 0;
@@ -273,14 +238,14 @@ static int read_dispatch_window(uint32_t firmware,
 static int msgbuf_install(void *context,
                            const struct fpkg_bootstrap_record *records,
                            uint32_t count) {
-    const struct msgbuf_firmware *profile = context;
+    const struct fpkg_msgbuf_address_profile *profile = context;
     if (!profile || !records ||
         count != FPKG_BOOTSTRAP_RECORD_COUNT)
         return -1;
-    const size_t blob_size = (uintptr_t)profile->blob_end -
-                            (uintptr_t)profile->blob_start;
+    const size_t blob_size = (uintptr_t)fpkg_msgbuf_blob_common_end -
+                            (uintptr_t)fpkg_msgbuf_blob_common_start;
     struct msgbuf_layout ml;
-    if (!msgbuf_layout_for(profile->firmware, profile->target, &ml))
+    if (!msgbuf_layout_for(profile, &ml))
         return -1;
     const int code_only = MSGBUF_CODE_ONLY_FIRMWARE(profile->firmware);
     const size_t upload_size = ml.upload_size;
@@ -352,7 +317,7 @@ static int msgbuf_install(void *context,
     if (!code_only)
         memcpy(deci_payload + sizeof(struct fpkg_bootstrap_deci_plan),
                dispatch_window, MSGBUF_NEW_TABLE_SNAPSHOT_SIZE);
-    memcpy(blob, profile->blob_start, blob_size);
+    memcpy(blob, fpkg_msgbuf_blob_common_start, blob_size);
     const struct fpkg_bootstrap_worker_config worker_config = {
         .request_bytes = request_bytes,
         .response_va = ml.response_va,
@@ -491,12 +456,8 @@ int fpkg_msgbuf_enable(struct fpkg_patch_transport *transport,
         (target != FPKG_TARGET_RETAIL && target != FPKG_TARGET_TESTKIT &&
          target != FPKG_TARGET_DEVKIT))
         return -1;
-    const struct msgbuf_firmware *profile = fpkg_bootstrap_find_profile(
-        g_msgbuf_profiles,
-        sizeof(g_msgbuf_profiles) / sizeof(g_msgbuf_profiles[0]),
-        sizeof(g_msgbuf_profiles[0]),
-        offsetof(struct msgbuf_firmware, firmware),
-        offsetof(struct msgbuf_firmware, target), firmware, target);
+    const struct fpkg_msgbuf_address_profile *profile =
+        fpkg_msgbuf_address_profile_for(firmware, target);
     if (!profile)
         return -1;
     transport->context = (void *)profile;

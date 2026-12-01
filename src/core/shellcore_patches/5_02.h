@@ -38,9 +38,37 @@ static struct shellcore_patch shellcore_patches_502_retail[] = {
 };
 
 static struct shellcore_patch shellcore_patches_502_testkit[] = {
+    {0x1384320, "\x31\xc0\xc3", 3}, // VR
+    {0x13886e0, "\x31\xc0\xc3", 3}, // VR2 Update bypass
+    {0x8d0066, "\x90\x90\x90\x90\x90", 5}, // disable game error message
+    {0x29455b, "\x90\xe9", 2}, // PS4 Disc Installer Patch 1
+    {0x2945d8, "\x90\xe9", 2}, // PS5 Disc Installer Patch 1
+    {0x2946db, "\xeb", 1}, // PS4 PKG Installer Patch 1
+    {0x2947af, "\xeb", 1}, // PS5 PKG Installer Patch 1
+    {0x294c16, "\x90\xe9", 2}, // PS4 PKG Installer Patch 2
+    {0x294de7, "\xeb", 1}, // PS5 PKG Installer Patch 2
+    {0x2951b5, "\x90\xe9", 2}, // PS4 PKG Installer Patch 3
+    {0x295252, "\x90\xe9", 2}, // PS5 PKG Installer Patch 3
+    {0x59c237, "\xeb", 1}, // PS4 PKG Installer Patch 4
+    {0x59c34c, "\xeb", 1}, // PS5 PKG Installer Patch 4
+    {0x59e5b0, "\x48\x31\xc0\xc3", 4}, // PKG Installer
 };
 
 static struct shellcore_patch shellcore_patches_502_devkit[] = {
+    {0x1384600, "\x31\xc0\xc3", 3}, // VR
+    {0x13889c0, "\x31\xc0\xc3", 3}, // VR2 Update bypass
+    {0x8d0366, "\x90\x90\x90\x90\x90", 5}, // disable game error message
+    {0x294abb, "\x90\xe9", 2}, // PS4 Disc Installer Patch 1
+    {0x294b38, "\x90\xe9", 2}, // PS5 Disc Installer Patch 1
+    {0x294c3b, "\xeb", 1}, // PS4 PKG Installer Patch 1
+    {0x294d0f, "\xeb", 1}, // PS5 PKG Installer Patch 1
+    {0x295176, "\x90\xe9", 2}, // PS4 PKG Installer Patch 2
+    {0x295347, "\xeb", 1}, // PS5 PKG Installer Patch 2
+    {0x295715, "\x90\xe9", 2}, // PS4 PKG Installer Patch 3
+    {0x2957b2, "\x90\xe9", 2}, // PS5 PKG Installer Patch 3
+    {0x59c567, "\xeb", 1}, // PS4 PKG Installer Patch 4
+    {0x59c67c, "\xeb", 1}, // PS5 PKG Installer Patch 4
+    {0x59e8e0, "\x48\x31\xc0\xc3", 4}, // PKG Installer
 };
 
 #endif // SHELLCORE_PATCHES_5_02
