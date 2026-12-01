@@ -9,3 +9,5 @@ build/*
 /src/uelf/uelf
 __pycache__/
 
+
+/tools/
