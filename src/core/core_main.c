@@ -13,6 +13,7 @@
 #include <string.h>
 #include "r0gdb.h"
 #include "offsets.h"
+#include "libkernel_getpid.h"
 #include "dbg.h"
 #include "structs.h"
 #include "shared_area.h"
@@ -824,13 +825,6 @@ extern int (*kstuff_dynlib_handle)(int pid, const char* name,
                                    uint32_t* handle);
 extern kstuff_shellcore_imports_fn kstuff_shellcore_imports;
 
-static const unsigned char shellcore_getpid_stub[] = {
-    0x48, 0xc7, 0xc0, 0x14, 0x00, 0x00, 0x00, /* mov eax, SYS_getpid */
-    0x49, 0x89, 0xca,                         /* mov r10, rcx */
-    0x0f, 0x05,                               /* syscall */
-    0x72, 0x01, 0xc3                          /* jc error; ret */
-};
-
 static int find_shellcore_blob_entry(const unsigned char* blob,
                                      size_t blob_size, uint64_t marker,
                                      size_t* entry_offset)
@@ -885,20 +879,18 @@ static int resolve_shellcore_syscall_trampoline(
                            / sizeof(libkernel_handles[0]); i++)
     {
         uint64_t address = kstuff_dynlib_resolve(
-            pid, libkernel_handles[i], "HoLVWNanBBc"); /* getpid */
-        if(address < 0x10000
-        || address >= 0x0000800000000000ull
-                      - sizeof(shellcore_getpid_stub))
+            pid, libkernel_handles[i], LIBKERNEL_GETPID_NID);
+        uintptr_t trampoline = libkernel_getpid_trampoline_address(address);
+        if(!trampoline)
             continue;
-        unsigned char code[sizeof(shellcore_getpid_stub)];
+        unsigned char code[sizeof(libkernel_getpid_stub)];
         if(phys_copyout(code, address, sizeof(code), dmap, cr3)
         && (lock_shellcore_range(pid, address, sizeof(code), locked)
             || phys_copyout(code, address, sizeof(code), dmap, cr3)))
             continue;
-        if(shellcore_bytes_equal(code, shellcore_getpid_stub,
-                                 sizeof(code)))
+        if(libkernel_getpid_stub_matches(code))
         {
-            *target = address + 7;
+            *target = trampoline;
             return 0;
         }
     }
@@ -1614,14 +1606,12 @@ int core_main(void* ds, int a, int b, uintptr_t c, uintptr_t d)
         return 1;
     }
     klog_printf("kstuff-ng: r0gdb_init ok, kekcall check\n");
-    uintptr_t getpid_symbol = (uintptr_t)(void *)&getpid;
-    if(getpid_symbol < 0x10000 ||
-       getpid_symbol >= 0x0000800000000000ULL - 7)
+    p_kekcall = libkernel_getpid_trampoline();
+    if(!p_kekcall)
     {
         klog_printf("kstuff-ng: invalid getpid syscall trampoline\n");
         return 1;
     }
-    p_kekcall = (void *)(getpid_symbol + 7);
     sdk_dynlib_init();
     klog_printf("kstuff-ng: libkernel kekcall gate=%p\n", p_kekcall);
     if(!kekcall(0, 0, 0, 0, 0, 0, 0xffffffff00000027))

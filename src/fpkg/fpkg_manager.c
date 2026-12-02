@@ -5,6 +5,7 @@
 #include "fpkg_patch.h"
 #include "fpkg_msgbuf_backend.h"
 #include "fpkg_write_backend.h"
+#include "libkernel_getpid.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -110,17 +111,14 @@ static int resolve_fpkg_kekcall_target(void)
 {
     if(!fpkg_kekcall_target)
     {
-        uintptr_t getpid_symbol = (uintptr_t)(void *)&getpid;
-
         /* getpid is an eager GLOB_DAT import and was already used by the A53
          * transport.  Reading its resolved address avoids _dynlib_dlsym,
          * whose copyin may sleep while the payload runs under the caller's
          * non-sleeping lock.  Do not inspect the stub bytes: libkernel text
          * is execute-only and a data read raises SYSTEM_XO_VIOLATION. */
-        if(getpid_symbol < 0x10000
-        || getpid_symbol >= 0x0000800000000000ULL - 7)
+        fpkg_kekcall_target = libkernel_getpid_trampoline();
+        if(!fpkg_kekcall_target)
             return -1;
-        fpkg_kekcall_target = (void *)(getpid_symbol + 7);
     }
     return 0;
 }
