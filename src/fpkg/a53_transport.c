@@ -2689,9 +2689,10 @@ static int read_worker_deci_result(uint64_t buffer, uint32_t request_size,
         response.packet_no != 0 || response.flags != 0)
         return -1;
 
-    /* A longer, valid GET_BACKTRACE response is stock; the worker returns
-     * exactly WORKER_RESPONSE_SIZE bytes. The caller also requires sent == 0. */
-    if (response.total_size > WORKER_RESPONSE_SIZE &&
+    /* Stock GET_BACKTRACE reserves an extra 0x18-byte body before its stack
+     * frames. The worker returns exactly WORKER_RESPONSE_SIZE bytes. The
+     * caller also requires a completed transport before retrying. */
+    if (response.total_size >= WORKER_RESPONSE_SIZE + 0x18U &&
         response.self_size <= WORKER_RESPONSE_SIZE) {
         uint64_t response_nonce;
         memcpy(&response_nonce, raw + response_off +
@@ -2704,15 +2705,16 @@ static int read_worker_deci_result(uint64_t buffer, uint32_t request_size,
     struct fpkg_bootstrap_deci_result deci;
     memcpy(&deci, raw + response_off + sizeof(struct sdbgp_command),
            sizeof(deci));
-    if (deci.marker == 0 && deci.nonce == 0)
-        return 1;
+    /* A worker-sized response without its marker may be an interrupted
+     * worker. Only the longer stock response permits a second invocation. */
     return fpkg_bootstrap_decode_deci_result(&deci, nonce, out);
 }
 
-static int msgbuf_invoke_backtrace_on_core(
+static int invoke_backtrace_on_core(
         uint32_t firmware, const void *plan, uint32_t plan_size,
-        uint64_t nonce, struct fpkg_bootstrap_worker_result *out, int core1) {
-    if (!out || !msgbuf_firmware_supported(firmware))
+        uint64_t nonce, struct fpkg_bootstrap_worker_result *out, int core1,
+        int write_backend) {
+    if (!out || (!write_backend && !msgbuf_firmware_supported(firmware)))
         return -1;
     memset(out, 0, sizeof(*out));
     struct fpkg_backtrace_packet *packet =
@@ -2725,13 +2727,13 @@ static int msgbuf_invoke_backtrace_on_core(
     uint64_t buffer = 0;
     const int sent = send_sdbgp_packet_ex(
         request, request_size, NULL, 0, core1, 0, &buffer,
-        NULL, 0, 0, 0, 1, !core1);
-    const int decoded = read_worker_deci_result(
-        buffer, request_size, nonce, out);
+        NULL, 0, write_backend && core1, 0, !write_backend, !core1);
+    const int decoded = sent == 0 ?
+        read_worker_deci_result(buffer, request_size, nonce, out) : -1;
     free(packet);
     if (sent == 0 && decoded == 0)
         return 0;
-    if (core1 && sent == 0 && decoded == 1)
+    if (sent == 0 && decoded == 1)
         return 1;
     klog_printf("kstuff-ng: fpkg: [!] GET_BACKTRACE DECI worker result "
                 "unconfirmed: lane=%d transport=%d decoded=%d; reboot required\n",
@@ -2739,43 +2741,42 @@ static int msgbuf_invoke_backtrace_on_core(
     return -1;
 }
 
-int a53_transport_msgbuf_invoke_backtrace(
+static int invoke_backtrace_pair(
         uint32_t firmware, const void *plan, uint32_t plan_size,
-        uint64_t nonce, struct fpkg_bootstrap_worker_result *out) {
-    int result = msgbuf_invoke_backtrace_on_core(
-        firmware, plan, plan_size, nonce, out, 1);
+        uint64_t nonce, struct fpkg_bootstrap_worker_result *out,
+        enum a53_core_lane *executed_lane, int write_backend) {
+    int result = invoke_backtrace_on_core(
+        firmware, plan, plan_size, nonce, out, 1, write_backend);
+    if (result == 0 && executed_lane)
+        *executed_lane = A53_CORE_LANE1;
     if (result != 1)
         return result;
     klog_printf("kstuff-ng: fpkg: [!] GET_BACKTRACE stock response on lane1; "
                 "retrying worker on lane0\n");
-    return msgbuf_invoke_backtrace_on_core(
-        firmware, plan, plan_size, nonce, out, 0);
+    result = invoke_backtrace_on_core(
+        firmware, plan, plan_size, nonce, out, 0, write_backend);
+    if (result == 0 && executed_lane)
+        *executed_lane = A53_CORE_LANE0;
+    return result;
+}
+
+int a53_transport_msgbuf_invoke_backtrace(
+        uint32_t firmware, const void *plan, uint32_t plan_size,
+        uint64_t nonce, struct fpkg_bootstrap_worker_result *out,
+        enum a53_core_lane *executed_lane) {
+    return invoke_backtrace_pair(firmware, plan, plan_size, nonce, out,
+                                 executed_lane, 0);
 }
 
 int a53_transport_write_worker_invoke(const void *plan,
                                       uint32_t plan_size,
-                                      struct fpkg_bootstrap_worker_result *out) {
-    if (!out || plan_size != sizeof(struct fpkg_bootstrap_deci_plan))
+                                      struct fpkg_bootstrap_worker_result *out,
+                                      enum a53_core_lane *executed_lane) {
+    if (!plan || plan_size != sizeof(struct fpkg_bootstrap_deci_plan))
         return -1;
-    memset(out, 0, sizeof(*out));
-    struct fpkg_backtrace_packet *packet =
-        build_backtrace_packet(plan, plan_size);
-    if (!packet)
-        return -1;
-    const uint32_t request_size = sizeof(*packet) + plan_size;
-    uint64_t buffer = 0;
-    const int sent = send_sdbgp_packet(
-        packet, request_size, NULL, 0, 1, 0, &buffer, NULL, 0, 1);
-    const int decoded = read_worker_deci_result(
-        buffer, request_size,
-        ((const struct fpkg_bootstrap_deci_plan *)plan)->nonce, out);
-    free(packet);
-    if (sent != 0 || decoded != 0) {
-        klog_printf("kstuff-ng: fpkg: [!] early GET_BACKTRACE DECI worker "
-                    "result unconfirmed: transport=%d decoded=%d\n",
-                    sent, decoded);
-        return -1;
-    }
-    return 0;
+    return invoke_backtrace_pair(
+        0, plan, plan_size,
+        ((const struct fpkg_bootstrap_deci_plan *)plan)->nonce, out,
+        executed_lane, 1);
 }
 

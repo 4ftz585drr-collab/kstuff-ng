@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "utils.h"
 
 #include "fpkg_msgbuf_code_stock.inc"
@@ -330,67 +331,81 @@ static int msgbuf_install(void *context,
     memcpy(blob + FPKG_BOOTSTRAP_WORKER_CONFIG_OFF,
            &worker_config, sizeof(worker_config));
 
-    /* GET_MSGBUF targets the verified executable tail. */
-    result = FPKG_PATCH_REBOOT_REQUIRED;
-    int sent;
-    sent = a53_transport_msgbuf_far_write(profile->firmware,
-                                           ml.worker_pa, blob,
-                                           (uint32_t)upload_size,
-                                           (uint32_t)upload_size);
-    if (sent != 0) {
-        if (sent == -2) {
-            klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF upload preflight rejected the landing\n");
-            result = FPKG_PATCH_FAILURE;
+    uint8_t code_body[MSGBUF_SHARED_BT_BODY_SIZE];
+    const void *hook_source;
+    uint64_t hook_pa;
+    uint32_t hook_size;
+    if (code_only) {
+        const int64_t delta = (int64_t)ml.worker_va -
+                              (int64_t)ml.handler_va;
+        if ((delta & 3) != 0 || delta < -(1LL << 27) ||
+            delta >= (1LL << 27)) {
+            klog_printf("kstuff-ng: fpkg: [!] GET_BACKTRACE branch target out of range\n");
             goto out;
         }
-        klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF worker upload failed; reboot before another attempt\n");
-        goto out;
+        memcpy(code_body, ml.restore_hook_stock + MSGBUF_DECI_PREFIX_SIZE,
+               ml.body_size);
+        const uint32_t branch = 0x14000000U |
+            ((uint32_t)(delta / 4) & 0x03ffffffU);
+        memcpy(code_body + ml.hook_pad_size, &branch, sizeof(branch));
+        hook_source = code_body;
+        hook_pa = ml.table_pa;
+        hook_size = ml.body_size;
+    } else {
+        /* Keep the original table in the DECI plan; publish a separate
+         * copy with only the handler pointer changed. */
+        const size_t entry_off =
+            (size_t)(ml.dispatch_pa - 0x18U - ml.publish_pa);
+        uint8_t *entry = dispatch_window +
+            MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX + entry_off;
+        memcpy(entry + 0x18U, &ml.worker_va, sizeof(ml.worker_va));
+        hook_source = dispatch_window + MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX;
+        hook_pa = ml.publish_pa;
+        hook_size = ml.publish_size;
     }
-    {
-        const uint64_t worker_dispatch = ml.worker_va;
-        if (code_only) {
-            const uint8_t *hook_stock = ml.restore_hook_stock;
-            uint8_t code_body[MSGBUF_SHARED_BT_BODY_SIZE];
-            const int64_t delta = (int64_t)ml.worker_va -
-                                  (int64_t)ml.handler_va;
-            if ((delta & 3) != 0 || delta < -(1LL << 27) ||
-                delta >= (1LL << 27)) {
-                klog_printf("kstuff-ng: fpkg: [!] GET_BACKTRACE branch target out of range\n");
-                goto out;
-            }
-            memcpy(code_body, hook_stock + MSGBUF_DECI_PREFIX_SIZE,
-                   ml.body_size);
-            const uint32_t branch = 0x14000000U |
-                ((uint32_t)(delta / 4) & 0x03ffffffU);
-            memcpy(code_body + ml.hook_pad_size, &branch, sizeof(branch));
-            klog_printf("kstuff-ng: fpkg: Writing GET_BACKTRACE code jump: "
-                        "payload 0x%x B, jump 4 B\n", ml.body_size);
-            if (a53_transport_msgbuf_publish_data(profile->firmware,
-                    ml.table_pa, code_body, ml.body_size) != 0) {
-                klog_printf("kstuff-ng: fpkg: [!] GET_BACKTRACE code jump write failed; reboot before retry\n");
+
+    /* A second full publication is safe only when both completed
+     * GET_BACKTRACE requests demonstrably ran the stock handler. */
+    const unsigned max_cycles = FPKG_BOOTSTRAP_MAX_CYCLES;
+    result = FPKG_PATCH_REBOOT_REQUIRED;
+    for (unsigned cycle = 1; cycle <= max_cycles; ++cycle) {
+        if (cycle > 1) {
+            sleep(FPKG_BOOTSTRAP_RETRY_DELAY_SECONDS);
+            if (a53_transport_msgbuf_wait_quiet() != 0) {
+                klog_printf("kstuff-ng: fpkg: [!] MDSR did not stabilize before GET_BACKTRACE retry cycle %u\n",
+                            cycle);
                 goto out;
             }
         }
-        if (!code_only) {
-            /* This body preserves the type, size, and handler. The
-             * worker restores the full live dispatch window. */
-            const size_t entry_off =
-                (size_t)(ml.dispatch_pa - 0x18U - ml.publish_pa);
-            uint8_t *entry = dispatch_window +
-                MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX + entry_off;
-            memcpy(entry + 0x18U, &worker_dispatch,
-                   sizeof(worker_dispatch));
+        /* GET_MSGBUF targets the verified executable tail. Re-upload both
+         * the worker and its branch on each confirmed-stock retry cycle. */
+        const int sent = a53_transport_msgbuf_far_write(
+            profile->firmware, ml.worker_pa, blob,
+            (uint32_t)upload_size, (uint32_t)upload_size);
+        if (sent != 0) {
+            if (sent == -2) {
+                klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF upload preflight rejected the landing\n");
+                result = cycle == 1 ? FPKG_PATCH_FAILURE :
+                                      FPKG_PATCH_REBOOT_REQUIRED;
+                goto out;
+            }
+            klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF worker upload failed; reboot before another attempt\n");
+            goto out;
+        }
+        if (code_only) {
+            klog_printf("kstuff-ng: fpkg: Writing GET_BACKTRACE code jump: "
+                        "payload 0x%x B, jump 4 B\n", ml.body_size);
+        } else {
             klog_printf("kstuff-ng: fpkg: Writing GET_BACKTRACE handler: "
                         "table 0x%x B, pointer 8 B, worker VA 0x%llx\n",
                         ml.publish_size,
-                        (unsigned long long)worker_dispatch);
-            if (a53_transport_msgbuf_publish_data(profile->firmware,
-                    ml.publish_pa,
-                    dispatch_window + MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX,
-                    ml.publish_size) != 0) {
-                klog_printf("kstuff-ng: fpkg: [!] GET_BACKTRACE table write failed; reboot before retry\n");
-                goto out;
-            }
+                        (unsigned long long)ml.worker_va);
+        }
+        if (a53_transport_msgbuf_publish_data(profile->firmware,
+                hook_pa, hook_source, hook_size) != 0) {
+            klog_printf("kstuff-ng: fpkg: [!] GET_BACKTRACE %s write failed; reboot before retry\n",
+                        code_only ? "code jump" : "table");
+            goto out;
         }
         /* Issue both lane requests before the first worker call.
          * Neither parsed result gates the install. */
@@ -403,46 +418,65 @@ static int msgbuf_install(void *context,
             klog_printf("kstuff-ng: fpkg: Pre-worker READ_MEMORY (ignored): lane0=%d lane1=%d\n",
                    lane0_read, lane1_read);
         }
-    }
-    struct fpkg_bootstrap_worker_result reply;
-    const int invoked = a53_transport_msgbuf_invoke_backtrace(
-        profile->firmware, deci_payload, request_bytes, nonce, &reply);
-    if (invoked != 0) {
-        goto out;
-    }
-    const struct fpkg_bootstrap_result outcome =
-        fpkg_bootstrap_result_from_worker(&reply);
-    const int completed = code_only ? outcome.hook_live : outcome.restored;
-    if (!fpkg_bootstrap_result_valid(&outcome, count,
-            code_only ? FPKG_BOOTSTRAP_MSGBUF_CODE :
-                        FPKG_BOOTSTRAP_MSGBUF_TABLE)) {
-        const char *fault = reply.status == 2 ? "invalid record VA" :
-                            reply.status == 7 ? "stage-1 VA translation" :
-                            reply.status == 10 ? "stage-3 write translation" :
-                                                 NULL;
-        klog_printf("kstuff-ng: fpkg: Worker check failed: status %u, "
-                    "verified %u/%u, hook complete %d\n",
-                    reply.status, reply.verified, count, completed);
-        notify("Worker check failed: status %u, "
-                               "verified %u/%u, hook complete %d",
-                               reply.status, reply.verified, count,
-                               completed);
-        klog_printf("kstuff-ng: fpkg: [!] MSGBUF stopped: status=%u record=%u verified=%u completed=%d\n",
-               reply.status, reply.index, reply.verified, completed);
-        if (fault)
-            klog_printf("kstuff-ng: fpkg: [!] MSGBUF worker fault: %s\n", fault);
-        if (reply.index < count) {
-            const struct fpkg_bootstrap_record *record = &records[reply.index];
-        klog_printf("kstuff-ng: fpkg: [!] MSGBUF record VA=0x%lx stock=0x%08x replacement=0x%08x\n",
-                   (unsigned long)record->address, record->expected,
-               record->replacement);
+        struct fpkg_bootstrap_worker_result reply;
+        enum a53_core_lane executed_lane = A53_CORE_LANE1;
+        const int invoked = a53_transport_msgbuf_invoke_backtrace(
+            profile->firmware, deci_payload, request_bytes, nonce, &reply,
+            &executed_lane);
+        if (invoked == 1) {
+            if (cycle < max_cycles) {
+                klog_printf("kstuff-ng: fpkg: GET_BACKTRACE stock on both lanes; retrying worker and hook in 2 s (cycle %u/%u)\n",
+                            cycle + 1, max_cycles);
+                continue;
+            }
+            klog_printf("kstuff-ng: fpkg: [!] GET_BACKTRACE stock on both lanes after %u cycle(s); reboot required\n",
+                        cycle);
+            goto out;
         }
-        goto out;
+        if (invoked != 0)
+            goto out;
+        const struct fpkg_bootstrap_result outcome =
+            fpkg_bootstrap_result_from_worker(&reply);
+        const int completed = code_only ? outcome.hook_live : outcome.restored;
+        if (!fpkg_bootstrap_result_valid(&outcome, count,
+                code_only ? FPKG_BOOTSTRAP_MSGBUF_CODE :
+                            FPKG_BOOTSTRAP_MSGBUF_TABLE)) {
+            const char *fault = reply.status == 2 ? "invalid record VA" :
+                                reply.status == 7 ? "stage-1 VA translation" :
+                                reply.status == 10 ? "stage-3 write translation" :
+                                                     NULL;
+            klog_printf("kstuff-ng: fpkg: Worker check failed: status %u, "
+                        "verified %u/%u, hook complete %d\n",
+                        reply.status, reply.verified, count, completed);
+            notify("Worker check failed: status %u, "
+                   "verified %u/%u, hook complete %d",
+                   reply.status, reply.verified, count, completed);
+            klog_printf("kstuff-ng: fpkg: [!] MSGBUF stopped: status=%u record=%u verified=%u completed=%d\n",
+                        reply.status, reply.index, reply.verified, completed);
+            if (fault)
+                klog_printf("kstuff-ng: fpkg: [!] MSGBUF worker fault: %s\n", fault);
+            if (reply.index < count) {
+                const struct fpkg_bootstrap_record *record = &records[reply.index];
+                klog_printf("kstuff-ng: fpkg: [!] MSGBUF record VA=0x%lx stock=0x%08x replacement=0x%08x\n",
+                            (unsigned long)record->address, record->expected,
+                            record->replacement);
+            }
+            goto out;
+        }
+        const unsigned attempt = (cycle - 1U) * 2U +
+            (executed_lane == A53_CORE_LANE1 ? 1U : 2U);
+        if (attempt > 1U)
+            klog_printf("kstuff-ng: fpkg: Worker check passed: %u/%u records, %s; GET_BACKTRACE attempt %u (cycle %u/%u, lane%d)\n",
+                        reply.verified, count,
+                        code_only ? "code hook active" : "table restored",
+                        attempt, cycle, max_cycles, executed_lane);
+        else
+            klog_printf("kstuff-ng: fpkg: Worker check passed: %u/%u records, %s\n",
+                        reply.verified, count,
+                        code_only ? "code hook active" : "table restored");
+        result = FPKG_PATCH_SUCCESS;
+        break;
     }
-    klog_printf("kstuff-ng: fpkg: Worker check passed: %u/%u records, %s\n",
-                reply.verified, count,
-                code_only ? "code hook active" : "table restored");
-    result = FPKG_PATCH_SUCCESS;
 out:
     free(dispatch_window);
     free(deci_payload);
