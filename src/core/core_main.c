@@ -572,7 +572,11 @@ struct shellcore_patch
 #include "shellcore_patches/1_00.h"
 #include "shellcore_patches/1_01.h"
 #include "shellcore_patches/1_02.h"
+#include "shellcore_patches/1_05.h"
+#include "shellcore_patches/1_10.h"
+#include "shellcore_patches/1_11.h"
 #include "shellcore_patches/1_12.h"
+#include "shellcore_patches/1_13.h"
 #include "shellcore_patches/1_14.h"
 #include "shellcore_patches/2_00.h"
 #include "shellcore_patches/2_20.h"
@@ -1381,7 +1385,11 @@ enum kit_type kit = get_kit_type();
     FW(100);
     FW(101);
     FW(102);
+    FW(105);
+    FW(110);
+    FW(111);
     FW(112);
+    FW(113);
     FW(114);
     FW(200);
     FW(220);
