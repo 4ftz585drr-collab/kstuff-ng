@@ -722,8 +722,7 @@ static int restore_fpkg_ready(kernel_event_flag_t event_flag, int reuse_verified
     {
         if((kernel_get_fw_version() & 0xffff0000U) >= 0x11600000U)
             klog_printf("kstuff-ng: fpkg: Installing FPKG patch. Please wait...\n");
-        else
-            notify("Installing FPKG patch. Please wait...");
+        notify("Installing FPKG patch. Please wait...");
         result = run_install_locked();
     }
     if(g_patch_installed
@@ -745,10 +744,12 @@ static int restore_fpkg_ready(kernel_event_flag_t event_flag, int reuse_verified
     {
         if(!g_patch_installed)
             notify("FPKG patch installation failed. FPKG is disabled.");
-        else if((kernel_get_fw_version() & 0xffff0000U) >= 0x11600000U)
-            klog_printf("kstuff-ng: fpkg: FPKG patch installed successfully.\n");
         else
+        {
+            if((kernel_get_fw_version() & 0xffff0000U) >= 0x11600000U)
+                klog_printf("kstuff-ng: fpkg: FPKG patch installed successfully.\n");
             notify("FPKG patch installed successfully.");
+        }
     }
     pthread_mutex_unlock(&g_fpkg_mutex);
     /* A transition to sleep closes readiness; revalidate on the next stable
@@ -768,8 +769,7 @@ int fpkg_manager_install_initial(void)
     pthread_mutex_lock(&g_fpkg_mutex);
     if((kernel_get_fw_version() & 0xffff0000U) >= 0x11600000U)
         klog_printf("kstuff-ng: fpkg: Installing FPKG patch. Please wait...\n");
-    else
-        notify("Installing FPKG patch. Please wait...");
+    notify("Installing FPKG patch. Please wait...");
     result = run_install_locked();
     pthread_mutex_unlock(&g_fpkg_mutex);
     return result;
@@ -815,10 +815,12 @@ static int fpkg_manager_publish_initial_state(void)
                                            : FPKG_PATCH_REUSE_NONE;
     if(!installed)
         notify("%s", disabled_message);
-    else if((kernel_get_fw_version() & 0xffff0000U) >= 0x11600000U)
-        klog_printf("kstuff-ng: fpkg: FPKG patch installed successfully.\n");
     else
+    {
+        if((kernel_get_fw_version() & 0xffff0000U) >= 0x11600000U)
+            klog_printf("kstuff-ng: fpkg: FPKG patch installed successfully.\n");
         notify("FPKG patch installed successfully.");
+    }
     pthread_mutex_unlock(&g_fpkg_mutex);
     return installed ? 0 : -1;
 }
