@@ -659,11 +659,8 @@ static int install_patch(void)
     }
     if(g_fpkg_reboot_required)
         return FPKG_PATCH_REBOOT_REQUIRED;
-    int result = firmware < 0x11600000U
-               ? install_sdbgp(firmware) : install_msgbuf(firmware);
-    if(result == FPKG_PATCH_REBOOT_REQUIRED)
-        g_fpkg_reboot_required = 1;
-    return result;
+    return firmware < 0x11600000U
+           ? install_sdbgp(firmware) : install_msgbuf(firmware);
 }
 
 static int run_install_locked(void)
@@ -674,9 +671,14 @@ static int run_install_locked(void)
     a53_transport_shutdown();
     result = install_patch();
     a53_transport_shutdown();
+    /* A transport may report an uncertain A53 state while returning a
+     * generic failure. Never schedule another install after that. */
+    if(result != FPKG_PATCH_SUCCESS && fpkg_has_critical_notification())
+        result = FPKG_PATCH_REBOOT_REQUIRED;
     g_patch_installed = result == 0;
     if(result == FPKG_PATCH_REBOOT_REQUIRED)
     {
+        g_fpkg_reboot_required = 1;
         if(!fpkg_has_critical_notification())
             fpkg_notify_critical("[!] CRITICAL FPKG install error: A53 state may be modified; reboot is required before another attempt");
     }
@@ -753,8 +755,7 @@ static int restore_fpkg_ready(kernel_event_flag_t event_flag, int reuse_verified
     }
     pthread_mutex_unlock(&g_fpkg_mutex);
     /* A transition to sleep closes readiness; revalidate on the next stable
-     * WORKING edge.
-     * Unconfirmed writes still latch g_fpkg_reboot_required in install_patch. */
+     * WORKING edge. Unconfirmed writes latch reboot in run_install_locked. */
     if(state_changed)
         return 1;
     if(ready_publish_failed)
